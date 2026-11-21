@@ -36,7 +36,7 @@ bin/redact serve                   # starts the web app + worker on 127.0.0.1 an
 - `VIDEOREDACT_WORK`: the work folder. Defaults to `~/RedactWork`. It needs roughly 3x the source size free.
 - `VIDEOREDACT_VOLUMES`: a folder whose subfolders stand in for mounted sticks, for demos and tests. Defaults to `/Volumes`.
 
-For a quick try without a stick, the setup screen offers a read-only **Sample videos** source (the project's `samples/` folder, or `$VIDEOREDACT_SAMPLES`) and selects it by default until you pick another volume. It is never offered as an export destination.
+For a quick try without a stick, the setup screen offers a read-only **Sample videos** source (the project's `samples/` folder, or `$VIDEOREDACT_SAMPLES`) and selects it by default until you pick another volume. It is never offered as an export destination. To try export without a stick, pick **Local exports (test)** as the destination: it writes to the project's `exports/` folder (or `$VIDEOREDACT_EXPORTS`), which is gitignored. On the air-gapped machine, export to the stick instead.
 
 Path policy: the web API only reads sources under `/Volumes`, the `VIDEOREDACT_VOLUMES` folders and the work root (not `$HOME`), lists only video files and folders, and exports only to `/Volumes` or `VIDEOREDACT_VOLUMES` folders.
 

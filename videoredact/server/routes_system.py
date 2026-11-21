@@ -76,6 +76,12 @@ def volumes(ctx: Ctx = Depends(get_ctx)):
             sv.removable = False
             sv.writable = False          # a source only; never offered as an export destination
             out.append(sv)
+    if ctx.exports_dir:
+        ev = _volume(ctx.exports_dir)
+        if ev:
+            ev.name = "Local exports (test)"
+            ev.removable = False
+            out.append(ev)
     w = _volume(ctx.work)
     if w:
         w.name = "Work disk"

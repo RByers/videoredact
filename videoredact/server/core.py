@@ -33,6 +33,16 @@ def _default_samples() -> Optional[Path]:
     return p if p.is_dir() else None
 
 
+def _default_exports() -> Optional[Path]:
+    raw = os.environ.get("VIDEOREDACT_EXPORTS")
+    p = Path(raw) if raw else Path(os.environ.get("VIDEOREDACT_ROOT") or Path(__file__).resolve().parents[2]) / "exports"
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return p
+
+
 @dataclass
 class Ctx:
     work: Path
@@ -43,6 +53,8 @@ class Ctx:
     volumes_root: Path = field(default_factory=lambda: Path(os.environ.get("VIDEOREDACT_VOLUMES") or "/Volumes"))
     # Bundled sample clips (read-only source for demos): $VIDEOREDACT_SAMPLES, else <root>/samples when it exists
     samples_dir: Optional[Path] = field(default_factory=lambda: _default_samples())
+    # Local export folder for trying export without a stick: $VIDEOREDACT_EXPORTS, else <root>/exports (created)
+    exports_dir: Optional[Path] = field(default_factory=lambda: _default_exports())
     extra_roots: list[Path] = field(default_factory=list)
     extra_dest_roots: list[Path] = field(default_factory=list)   # test hook: additional export destinations
     reserved_ids: dict[str, int] = field(default_factory=dict)
@@ -63,11 +75,11 @@ class Ctx:
     def allowed_roots(self) -> list[Path]:
         """Source roots the API may read: mounted volumes (/Volumes and the VIDEOREDACT_VOLUMES stand-in), the work
         root and test-only extras. NOT $HOME."""
-        return self._real([Path("/Volumes"), self.volumes_root, self.work, *([self.samples_dir] if self.samples_dir else []), *self.extra_roots])
+        return self._real([Path("/Volumes"), self.volumes_root, self.work, *([self.samples_dir] if self.samples_dir else []), *([self.exports_dir] if self.exports_dir else []), *self.extra_roots])
 
     def dest_roots(self) -> list[Path]:
         """Export destinations: removable volumes only (/Volumes + VIDEOREDACT_VOLUMES folders)."""
-        return self._real([Path("/Volumes"), self.volumes_root, *self.extra_dest_roots])
+        return self._real([Path("/Volumes"), self.volumes_root, *([self.exports_dir] if self.exports_dir else []), *self.extra_dest_roots])
 
     def safe_dest(self, raw: str) -> Path:
         real = self.safe_path(raw, must_exist=True)

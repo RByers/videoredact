@@ -431,6 +431,6 @@ function outputPane() {
     try { await api.exportJob(S.jid, dest.trim(), name.trim(), report); toast("Export queued", "ok", 2500); }
     catch (e) { toast(e instanceof ApiError && e.status === 409 ? "Gate: " + (e.detail || "export refused") : "Export failed: " + (e.detail || e.message), "err", 9000); }
   }
-  api.volumes().then(v => { volumes = v; const stick = v.find(x => x.removable && x.writable); if (stick && !dest) { dest = stick.path.replace(/\/$/, ""); } if (!el.classList.contains("hidden")) render(); }).catch(() => { });
+  api.volumes().then(v => { volumes = v; const stick = v.find(x => x.removable && x.writable) || v.find(x => x.name === "Local exports (test)" && x.writable); if (stick && !dest) { dest = stick.path.replace(/\/$/, ""); } if (!el.classList.contains("hidden")) render(); }).catch(() => { });
   return { el, render, progress };
 }

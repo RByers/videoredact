@@ -13,3 +13,4 @@ __pycache__/
 *.mkv
 *.avi
 .claude/worktrees/
+exports/
