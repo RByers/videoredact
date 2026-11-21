@@ -170,7 +170,7 @@ function objectsPane() {
       h("span", { class: "grow" }),
       h("button", { title: "Switch redaction ON for every shown object", onclick: () => objs.length && E.setEnabled(objs.map(o => o.id), true) }, "All shown: redact"),
       h("button", { title: "Switch redaction OFF for every shown object (e.g. false positives of a class)", onclick: () => objs.length && confirmBulk(objs) }, "All shown: don't redact"),
-      selN > 1 ? [h("button", { onclick: () => E.setEnabled([...S.sel], true) }, "Selected: redact"), h("button", { onclick: () => E.setEnabled([...S.sel], false) }, "Selected: don't")] : null,
+      ...(selN > 1 ? [h("button", { onclick: () => E.setEnabled([...S.sel], true) }, "Selected: redact"), h("button", { onclick: () => E.setEnabled([...S.sel], false) }, "Selected: don't")] : []),
       h("button", { class: "tog" + (sheet ? " on" : ""), title: "Thumbnail sheet: click to multi-select, then bulk-set", onclick: () => { sheet = !sheet; render(); } }, "Sheet"));
     clear(list); list.classList.toggle("sheet", sheet);
     for (const o of objs) list.append(sheet ? sheetCell(o) : listRow(o));
@@ -237,7 +237,7 @@ function editPane() {
     const followOpts = [["none", "keyframes only"], ...(S.hasMotion ? [["scene", "follow scene (camera motion)"]] : []), ["object", "follow object (tracked)"]];
     const here = keyAt(o, S.frame);
     return h("div", { class: "group" },
-      h("h3", {}, h("i", { class: "dot", style: { background: col(o) } }), `${o.label || o.id}`, h("span", { class: "dim" }, `  ${o.id} - ${o.origin}`)),
+      h("h3", { class: "ins" }, h("i", { class: "dot", style: { background: col(o) } }), o.label ? `${o.label} ` : "", h("span", { class: "dim" }, `${o.id} - ${o.origin}`)),
       h("div", { class: "row" }, h("label", {}, "Label"), h("input", { type: "text", class: "grow", value: o.label || "", placeholder: o.id, onchange: e => E.setLabel(o.id, e.target.value) })),
       h("div", { class: "row" }, h("label", {}, "Redact"), h("label", { class: "chk inline" }, h("input", { type: "checkbox", checked: o.enabled, onchange: e => E.setEnabled([o.id], e.target.checked) }), o.enabled ? "yes" : "NO - will not be redacted"),
         h("label", {}, "Class"), h("select", { onchange: e => E.setCls(o.id, e.target.value) }, ["face", "head", "plate", "text", "region"].map(c => h("option", { value: c, selected: o.cls === c }, c)))),

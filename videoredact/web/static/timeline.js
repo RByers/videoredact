@@ -49,8 +49,10 @@ export function buildTimeline(root) {
 
   // ------------------------------------------------------------------ scrubbing
   function scrub(ev, el) {
-    S.video.pause(); S.seekFrame(frameAtX(ev.clientX, el));
-    const mv = e => S.seekFrame(frameAtX(e.clientX, el)), up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
+    const r0 = el.getBoundingClientRect(); // rows may be rebuilt (selection): keep the geometry
+    const fx = x => clamp(Math.round(tl.v0 + (x - r0.left) / r0.width * (tl.v1 - tl.v0)), 0, S.N - 1);
+    S.video.pause(); S.seekFrame(fx(ev.clientX));
+    const mv = e => S.seekFrame(fx(e.clientX)), up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   }
   ruler.addEventListener("pointerdown", e => { if (!e.target.dataset.n) scrub(e, ruler); else S.seekFrame(+e.target.dataset.n); });
@@ -101,7 +103,7 @@ export function buildTimeline(root) {
       row.querySelector(".nm").addEventListener("click", ev => { E.select(o.id, { toggle: ev.metaKey || ev.ctrlKey, range: ev.shiftKey && S.primary ? rangeIds(o.id) : null }); const sp = spanOf(o); if (S.frame < sp[0] || S.frame > sp[1]) S.seekFrame(sp[0]); });
       row.querySelector(".nm").addEventListener("dblclick", () => E.setEnabled([o.id], !o.enabled));
       track.addEventListener("pointerdown", e => {
-        if (e.target.classList.contains("hd")) return spanDown(e, o, e.target.classList.contains("r") ? 1 : 0, track, bar);
+        if (e.target.classList.contains("hd")) return spanDown(e, o, e.target.classList.contains("r") ? 1 : 0, track);
         if (e.target.dataset.n) { E.select(o.id); S.seekFrame(+e.target.dataset.n); return; }
         E.select(o.id); scrub(e, track);
       });
@@ -112,15 +114,17 @@ export function buildTimeline(root) {
     const ids = list.map(o => o.id), a = ids.indexOf(S.primary), b = ids.indexOf(toId);
     return ids.slice(Math.min(a, b), Math.max(a, b) + 1);
   }
-  function spanDown(ev, o, side, track, bar) {
+  function spanDown(ev, o, side, track) {
     ev.stopPropagation(); ev.preventDefault();
+    const r0 = track.getBoundingClientRect();          // rows are rebuilt on selection: keep the geometry, re-find the bar
+    const fx = x => clamp(Math.round(tl.v0 + (x - r0.left) / r0.width * (tl.v1 - tl.v0)), 0, S.N - 1);
     E.select(o.id);
     const [a0, b0] = spanOf(o); let cur = side ? b0 : a0;
-    const hdl = ev.target; try { hdl.setPointerCapture(ev.pointerId); } catch (e) { /* ignore */ }
     const mv = e => {
-      const f = frameAtX(e.clientX, track); cur = side ? Math.max(f, a0) : Math.min(f, b0);
+      const f = fx(e.clientX); cur = side ? Math.max(f, a0) : Math.min(f, b0);
       const a = side ? a0 : cur, b = side ? cur : b0;
-      bar.style.left = pct(a) + "%"; bar.style.width = Math.max(0.25, (b - a) / (tl.v1 - tl.v0) * 100) + "%";
+      const bar = inner.querySelector(`.trow[data-id="${o.id}"] .bar`);
+      if (bar) { bar.style.left = pct(a) + "%"; bar.style.width = Math.max(0.25, (b - a) / (tl.v1 - tl.v0) * 100) + "%"; }
       S.video.pause(); S.seekFrame(cur);
     };
     const up = () => {

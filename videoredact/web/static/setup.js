@@ -53,11 +53,12 @@ export async function mount(root) {
   function renderFiles() {
     clear(filesBox);
     if (!st.files.length) { filesBox.append(h("p", { class: "dim" }, "No video files found on this volume.")); return; }
-    const all = st.files.every(f => st.selected.has(f.path));
+    const okFiles = st.files.filter(f => !(st.probes[f.path] && !st.probes[f.path].ok));
+    const all = okFiles.length > 0 && okFiles.every(f => st.selected.has(f.path));
     const estOf = {};
     if (st.est) for (const f of st.est.files) estOf[f.path] = f;
     filesBox.append(h("div", { class: "frow head" },
-      h("input", { type: "checkbox", checked: all, title: "Select all", onchange: e => { st.selected = e.target.checked ? new Set(st.files.map(f => f.path)) : new Set(); renderFiles(); scheduleEstimate(); } }),
+      h("input", { type: "checkbox", checked: all, title: "Select all", onchange: e => { st.selected = e.target.checked ? new Set(okFiles.map(f => f.path)) : new Set(); renderFiles(); scheduleEstimate(); } }),
       h("span", { class: "grow" }, `${st.files.length} video files, ${st.selected.size} selected`),
       h("span", { class: "c-dur" }, "Duration"), h("span", { class: "c-res" }, "Resolution"), h("span", { class: "c-size" }, "Size"), h("span", { class: "c-est" }, "Processing")));
     for (const f of st.files) {

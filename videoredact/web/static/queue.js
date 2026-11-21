@@ -14,6 +14,7 @@ export async function mount(root) {
   const logCache = new Map();
   const box = h("div", { class: "page queue" });
   root.append(box);
+  let rafPending = false;
   const load = async () => {
     batches = await api.batches();
     for (const b of batches) for (const j of b.jobs) jobs.set(j.id, j);
@@ -28,7 +29,6 @@ export async function mount(root) {
   ];
   const timer = setInterval(() => { if (!document.hidden) load().catch(() => { }); }, 10000); // belt and braces vs missed events
 
-  let rafPending = false;
   function draw() { if (rafPending) return; rafPending = true; requestAnimationFrame(() => { rafPending = false; render(); }); }
 
   function render() {
@@ -87,7 +87,7 @@ export async function mount(root) {
     const live = p && p.stage === s && v.state === "running";
     const frac = live ? p.fraction : v.fraction;
     const tip = [`${s}: ${v.state}`, v.msg, v.est_s != null ? `predicted ${fmtDur(v.est_s)}` : "", v.elapsed_s != null ? `actual ${fmtDur(v.elapsed_s)}` : "", v.error ? "ERROR " + v.error : ""].filter(Boolean).join("\n");
-    const chip = h("button", { class: `stage st-${v.state}`, title: tip, onclick: () => { openLogs.set(j.id, s); logCache.delete(j.id + s); draw(); } },
+    const chip = h("button", { class: `schip st-${v.state}`, title: tip, onclick: () => { openLogs.set(j.id, s); logCache.delete(j.id + s); draw(); } },
       h("span", { class: "fill", style: { width: (v.state === "done" ? 100 : v.state === "running" ? Math.round(frac * 100) : 0) + "%" } }),
       h("span", { class: "lbl" }, s),
       h("span", { class: "sub" }, v.state === "running" ? Math.round(frac * 100) + "%" + (live && p.eta_s != null ? " " + fmtDur(p.eta_s) : "") : v.state === "done" && v.elapsed_s != null ? fmtDur(v.elapsed_s) : v.state === "skipped" ? "skipped" : v.state === "pending" ? "" : v.state));
