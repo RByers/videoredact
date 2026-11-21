@@ -28,14 +28,27 @@ export async function mount(root) {
   const pvInc = h("input", { type: "checkbox", onchange: e => toggle(st.preview, e.target.checked) });
   const pvPrev = h("button", { title: "Previous file", onclick: () => step(-1) }, "\u25C0 Prev");
   const pvNext = h("button", { title: "Next file", onclick: () => step(1) }, "Next \u25B6");
-  const previewBox = h("div", { class: "preview hidden" },
+  const previewBox = h("section", { class: "col-preview pv-box hidden" },
     h("div", { class: "pv-stage" }, pvVideo, pvMsg),
     h("div", { class: "row pv-bar" }, pvName,
       h("label", { class: "chk pv-inc" }, pvInc, "Include"),
       pvPrev, pvNext, h("button", { title: "Close preview", onclick: () => openPreview(null) }, "\u2715")));
-  const pvCantPlay = () => {
-    if (!pvVideo.getAttribute("src")) return;
-    pvMsg.textContent = "This browser cannot play this file's video (codec or container not supported). It can still be processed.";
+  // A <video> reports a failed HTTP fetch and an undecodable codec the same way, so ask the server which it was.
+  const pvCantPlay = async () => {
+    const src = pvVideo.getAttribute("src");
+    if (!src) return;
+    let msg = "This browser cannot play this file's video (codec or container not supported). It can still be processed.";
+    try {
+      const r = await fetch(src, { headers: { Range: "bytes=0-1" }, cache: "no-store" });
+      if (!r.ok) {
+        const b = await r.json().catch(() => ({}));
+        msg = r.status === 404 && b.detail !== "no such path"
+          ? "The server does not support previews yet: restart it (redact serve) to pick up the update."
+          : `Could not load this file for preview (HTTP ${r.status}${b.detail ? ": " + b.detail : ""}).`;
+      }
+    } catch (e) { msg = "Could not reach the server to load this file."; }
+    if (pvVideo.getAttribute("src") !== src) return;          // moved on to another file meanwhile
+    pvMsg.textContent = msg;
     pvMsg.classList.remove("hidden");
   };
   pvVideo.addEventListener("error", pvCantPlay);
@@ -46,17 +59,22 @@ export async function mount(root) {
   const startBtn = h("button", { class: "primary big", onclick: start }, "Start batch");
   const nameIn = h("input", { type: "text", placeholder: "Batch name (optional)", value: "", class: "grow" });
 
-  root.append(h("div", { class: "page setup" },
+  const predBar = h("footer", { class: "predbar" }, predBox, h("div", { class: "row" }, nameIn, startBtn));
+  const page = h("div", { class: "page setup" },
     h("section", { class: "col-files" },
       h("h2", {}, "1. Source"),
       h("div", { class: "row" }, h("label", { for: "vol" }, "Volume"), volSel, h("button", { onclick: () => loadFiles() }, "Rescan")),
-      previewBox,
       filesBox),
+    previewBox,
     h("section", { class: "col-settings" }, h("h2", {}, "2. Settings"), settingsBox,
       h("p", { class: "dim small" }, "This is a NON-COMMERCIAL DEMO build. ", h("a", { href: "#/licenses", id: "lic-link" }, "Licences and notices"))),
-    h("footer", { class: "predbar" },
-      predBox,
-      h("div", { class: "row" }, nameIn, startBtn))));
+    predBar);
+  // the page fills the window above the fixed prediction bar; each column scrolls on its own
+  root.classList.add("fullscreen");
+  root.append(page);
+  const fitPredBar = () => page.style.setProperty("--predh", predBar.offsetHeight + "px");
+  const predRO = new ResizeObserver(fitPredBar);
+  predRO.observe(predBar);
 
   // ---------------------------------------------------------------- files
   async function loadFiles() {
@@ -253,5 +271,5 @@ export async function mount(root) {
   if (saved && saved.vol && [...volSel.options].some(o => o.value === saved.vol)) volSel.value = saved.vol;
   else if (samplesVol) volSel.value = samplesVol.path;   // demo default: the bundled sample clips
   loadFiles();
-  return () => { alive = false; scheduleEstimate.cancel(); pvVideo.pause(); pvVideo.removeAttribute("src"); pvVideo.load(); };
+  return () => { alive = false; scheduleEstimate.cancel(); predRO.disconnect(); pvVideo.pause(); pvVideo.removeAttribute("src"); pvVideo.load(); };
 }
