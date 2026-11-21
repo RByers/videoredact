@@ -84,7 +84,6 @@ def test_drain_runs_in_order_and_bookkeeps(work, fake_stages):
     assert [c[1] for c in seq[:5]][0] == "ingest" and [c[1] for c in seq[:5]][-1] == "plan"
     assert pipeline.refresh_batch(work, b.id).state == "done"
     assert not (work / "worker.json").exists()
-    assert (work / "history.jsonl").exists() or True      # history needs an index.json (fake ingest writes none)
 
 
 def test_run_stage_extends_stale_downstream(work, fake_stages):
