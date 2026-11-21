@@ -1,0 +1,158 @@
+# videoredact
+
+> **NON-COMMERCIAL DEMO.** This build bundles face-detection weights (InsightFace SCRFD) licensed for
+> non-commercial research use only, and models trained on datasets with non-commercial terms. Do not use this
+> tool, its outputs pipeline or its bundle for any commercial purpose. Full licence list at the end.
+
+Offline video redaction for an M1/M2 Mac. You copy videos off a USB stick, let the machine detect and track faces
+overnight, review and correct the result in a local web app the next morning, and export pixelated copies back to
+the stick. Nothing leaves the machine. The server binds to 127.0.0.1 only and needs no network.
+
+Pipeline per video: `ingest → motion → detect → track → plan → (review) → render → verify → export`.
+- **ingest**: a resumable, hashed copy of the source into the work folder, plus a frame index and a CFR preview proxy.
+- **detect**: SCRFD-10G faces on full frames and tiles, with RTMO-m head boxes as a fallback. Licence plates and text are experimental.
+- **track**: links detections into objects. It never links across a shot cut.
+- **plan**: an editable `plan.json` with a keyframed box per object, plus a review queue.
+- **render**: ffmpeg/VideoToolbox. The review preview shows exactly the frame that gets rendered.
+- **verify**: an independent check of the output.
+  - frame count and PTS
+  - every planned box painted and pixelated
+  - fidelity outside the boxes
+  - container/metadata whitelist via exiftool
+  - a byte scan for source strings
+  - the audio policy
+  - a re-detection with YuNet, a different detector family
+- **export**: gated. It needs a current verify report that is not FAIL, every P0 item resolved and every P1 item visited. It writes only `<name>.mp4` to the stick.
+
+## Quick start (development Mac)
+
+```sh
+scripts/install_deps.sh            # once, online: uv, CPython 3.12, wheels, ffmpeg 9.1, exiftool, models (all SHA-pinned)
+bin/redact serve                   # starts the web app + worker on 127.0.0.1 and opens Chrome with a session token
+```
+
+`bin/redact serve --port 8730 --no-browser` prints the tokenised URL instead of opening a browser. Environment:
+- `VIDEOREDACT_ROOT`: where `vendor/`, `models/` and `.venv/` live. Defaults to the checkout.
+- `VIDEOREDACT_WORK`: the work folder. Defaults to `~/RedactWork`. It needs roughly 3x the source size free.
+- `VIDEOREDACT_VOLUMES`: a folder whose subfolders stand in for mounted sticks, for demos and tests. Defaults to `/Volumes`.
+
+### Overnight workflow (web app)
+1. **New batch**: pick the stick, then tick the videos. Settings:
+   - preset: fast / balanced / thorough
+   - classes
+   - threshold
+   - pixelate or solid
+   - keep or drop audio
+
+   The footer predicts the processing time and the finish clock time before you start.
+2. **Start batch**. The **Queue** shows per-stage progress live. You can leave it running overnight.
+3. Next morning, **Review**:
+   - toggle objects on or off, and drag boxes or keyframes
+   - draw regions: static / keyframed, *follow scene* (moves with the camera) or *follow object* (tracked)
+   - work through the review queue (P0 blocks the export, P1 must be visited)
+4. **Output** tab: **Render + verify**, read the verify report, then **Export to destination**.
+
+### Manual-only flow
+Tick *Skip object detection* and *Skip motion analysis* in the settings. Ingest and an empty plan take seconds. You then
+draw every region yourself. Keyframes are linearly interpolated. A moving region gets a safety margin of up to its own
+size between keyframes, so add keyframes for tight boxes.
+
+### CLI
+```sh
+bin/redact estimate clip.mp4 [--preset fast]       # predicted processing time
+bin/redact run clip.mp4 [--manual] [--preset ...]   # create a batch and run the overnight stages now
+bin/redact new clip.mp4 ; bin/redact ingest|motion|detect|track|plan|render|verify <job>
+bin/redact export <job> /Volumes/STICK [--name out] [--report]
+bin/redact status | log <job> | purge <job> --yes | licenses | bench | worker [--drain]
+```
+
+## Deployment to an air-gapped Mac
+On the online development Mac, after `scripts/install_deps.sh`:
+```sh
+scripts/deploy_to_usb.sh /Volumes/STICK/videoredact-deploy
+```
+This writes three files:
+- `videoredact-bundle.tar`, about 500 MB. It holds the committed code (HEAD), the bundled CPython, the wheels, ffmpeg/ffprobe, exiftool, uv, the models and a SHA256SUMS file.
+- its `.sha256`
+- `install.sh`
+
+It leaves out samples, work folders, prototypes and the dev venv. On the target Mac (arm64, macOS 14 or later):
+```sh
+/Volumes/STICK/videoredact-deploy/install.sh ~/Applications/videoredact
+~/Applications/videoredact/videoredact/bin/redact serve
+```
+`install.sh` then does the following:
+1. verifies the tarball and every file in it
+2. unpacks it
+3. removes the quarantine xattrs
+4. checks the ffmpeg signature (a warning only)
+5. builds `.venv` offline from the bundled wheels
+6. runs a smoke test: version, licences, and a 2-second synthetic manual-flow job through ingest and plan
+
+## Known limitations (honest, as of this build)
+- **Too many false-positive residuals from verify re-detection.** The independent YuNet validator runs at score 0.2 for recall. On real footage it flags hands, bottles, jackets, the backs of heads in an audience, and even test patterns. Measured residual clusters, each a P0 review item:
+  - 10 s stage interview: 31
+  - 8 s aerial city clip: 89
+  - ffmpeg `testsrc2`: 160
+
+  Each one must be resolved by a person before export. You can redact it, or mark it "not sensitive" with a reason (an
+  in-browser `prompt()`). A clip with clean output, such as the 8 s talking-head test, passes with 0 residuals. A
+  faster batch-review UI for residuals (contact sheet) is the most important missing piece.
+- **Fragmented head tracks.** The head fallback produces many short tracks: 24 objects on an 8 s single-person clip. Many review items are "track lost" for a face that a face track already covers.
+- **Crowds over-redact.** Crowd clips over-redact and generate hundreds of review items, about 450 per 8 s on a dense crowd.
+- **Detection is slow.** Measured on the M1 at 1080p, detect costs about 5 / 35 / 63 machine-minutes per video-minute for fast / balanced / thorough. Thorough does not fit 10 minutes of video into one night, and the setup screen says so. The ETA model uses these numbers. Measured on an 8 s 720p clip (balanced): predicted 2 min 13 s, actual 1 min 31 s. Early in a detect stage the live queue ETA can be far too high (it showed 22 min at 0 %) until progress settles.
+- `bin/redact bench` (or the setup screen) calibrates the ETA model on this machine in about 20 s. Estimates work before calibration (built-in defaults) and after it.
+- **RTMO on CoreML** crashes on frames with no people. Those frames are re-run on CPU automatically, which is slower.
+- **Not implemented:**
+  - person grouping (SFace is bundled for later)
+  - the `sandbox-exec` network-deny profile from ARCHITECTURE section 18
+  - a `redact selftest` command (`install.sh` runs a smoke test instead)
+- **Experimental classes:** licence plates and text are experimental. Screens/monitors can only be redacted with manual regions.
+- **Local server only:** one machine, one user. The web app is a local tool, not a hosted service.
+
+## Licences
+Generated from `licenses.json` by `scripts/gen_license_table.py`. A unit test keeps this table in sync. The web app's
+**Licences** page serves the same list from `GET /api/licenses`.
+
+<!-- licenses:begin (generated by scripts/gen_license_table.py) -->
+**NON-COMMERCIAL DEMO. This build bundles InsightFace SCRFD weights that are licensed for non-commercial research use only, and models trained on datasets with non-commercial terms. Do not use this tool, its outputs pipeline or its bundle for any commercial purpose. ffmpeg is GPL-3.0, so the bundle as a whole is distributed under GPL-3.0 terms (source: this repository).**
+
+| Component | Kind | Version | Licence | Non-commercial | Used for | Source |
+|---|---|---|---|---|---|---|
+| SCRFD-10G (det_10g.onnx, InsightFace buffalo_l) | model | buffalo_l | InsightFace pretrained models: non-commercial research use only (code MIT) | **yes** | default face detector (pipeline) | https://github.com/deepinsight/insightface/tree/master/model_zoo (file fetched from https://huggingface.co/public-data/insightface) |
+| RTMO-m body7 640 (rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211) | model | 20231211 | Apache-2.0 | **yes** | head-box recall fallback for faces | https://github.com/open-mmlab/mmpose/tree/main/projects/rtmo (ONNX from https://download.openmmlab.com) |
+| YuNet 2023mar (face_detection_yunet_2023mar.onnx) | model | 2023mar | MIT | **yes** | independent post-render validator (verify) | https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet |
+| YOLOv9-t licence plates (yolo-v9-t-640-license-plates-end2end.onnx) | model | assets release | MIT (repository); YOLOv9 lineage GPL-3.0 |  | experimental licence-plate class | https://github.com/ankandrew/open-image-models |
+| SFace 2021dec (face_recognition_sface_2021dec.onnx) | model | 2021dec | Apache-2.0 |  | optional person grouping (later milestone) | https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface |
+| Apple Vision framework | system | macOS | Apple macOS software licence (system component, not redistributed) |  | experimental text/document class | https://developer.apple.com/documentation/vision |
+| ffmpeg / ffprobe 9.1 (Martin Riedl static arm64 build) | binary | 9.1 | GPL-3.0 (built with --enable-gpl --enable-version3, libx264, libx265) |  | probe, proxy, verify decoding | https://ffmpeg.martin-riedl.de (source: https://ffmpeg.org) |
+| ExifTool (Image-ExifTool) | binary | 13.64 | Perl Artistic License / GPL-1.0-or-later (same terms as Perl) |  | metadata audit in verify | https://exiftool.org |
+| uv | binary | 0.13.9 | Apache-2.0 OR MIT |  | installer only | https://github.com/astral-sh/uv |
+| CPython 3.12 (python-build-standalone) | binary | 3.12 | PSF-2.0 (bundled libraries: OpenSSL Apache-2.0, others per distribution) |  | runtime | https://github.com/astral-sh/python-build-standalone |
+| av (PyAV) | python | 19.0.2 | BSD-3-Clause (wheel bundles FFmpeg libraries, LGPL/GPL per build) |  | decode/encode | https://github.com/PyAV-Org/PyAV |
+| opencv-contrib-python-headless | python | 5.1.0.95 | Apache-2.0 (wheel bundles FFmpeg LGPL and other third-party libraries) |  | YuNet, optical flow, CSRT tracker | https://github.com/opencv/opencv-python |
+| onnxruntime | python | 1.32.0 | MIT |  | SCRFD/RTMO/plates on CoreML EP | https://github.com/microsoft/onnxruntime |
+| numpy | python | 2.5.5 | BSD-3-Clause |  |  | https://numpy.org |
+| scipy | python | 1.18.1 | BSD-3-Clause |  | tracking (Hungarian) | https://scipy.org |
+| fastapi | python | 0.165.0 | MIT |  | web server | https://github.com/fastapi/fastapi |
+| starlette | python | 1.10.0 | BSD-3-Clause |  |  | https://github.com/encode/starlette |
+| uvicorn | python | 0.54.0 | BSD-3-Clause |  |  | https://github.com/encode/uvicorn |
+| pydantic / pydantic-core | python | 2.14.4 / 2.50.5 | MIT |  | contracts | https://github.com/pydantic/pydantic |
+| pyobjc-core, pyobjc-framework-{Cocoa,CoreML,Quartz,Vision} | python | 13.0 | MIT |  | Apple Vision text | https://github.com/ronaldoussoren/pyobjc |
+| anyio | python | 4.16.0 | MIT |  |  | https://github.com/agronholm/anyio |
+| h11 | python | 0.16.0 | MIT |  |  | https://github.com/python-hyper/h11 |
+| click | python | 8.5.1 | BSD-3-Clause |  |  | https://github.com/pallets/click |
+| idna | python | 3.20 | BSD-3-Clause |  |  | https://github.com/kjd/idna |
+| flatbuffers | python | 25.12.19 | Apache-2.0 |  |  | https://github.com/google/flatbuffers |
+| protobuf | python | 7.36.2 | BSD-3-Clause |  |  | https://github.com/protocolbuffers/protobuf |
+| packaging | python | 26.3 | Apache-2.0 OR BSD-2-Clause |  |  | https://github.com/pypa/packaging |
+| typing-extensions | python | 4.16.0 | PSF-2.0 |  |  | https://github.com/python/typing_extensions |
+| typing-inspection, annotated-types, annotated-doc | python | 0.4.5 / 0.8.0 / 0.0.7 | MIT |  |  | https://github.com/pydantic |
+| opentelemetry-api | python | 1.45.2 | Apache-2.0 |  | onnxruntime dependency (no telemetry is configured or sent) | https://github.com/open-telemetry/opentelemetry-python |
+| pygments | python | 2.21.0 | BSD-2-Clause |  | pytest dependency | https://pygments.org |
+| pytest, pluggy, iniconfig | python | 9.2.0 / 1.7.0 / 2.3.1 | MIT |  | tests | https://pytest.org |
+| httpx, httpcore, certifi | python | 0.28.1 / 1.0.9 / 2026.11.20 | BSD-3-Clause / BSD-3-Clause / MPL-2.0 |  | tests (FastAPI TestClient) | https://github.com/encode/httpx |
+| WIDER FACE (val subset) | data |  | CC BY-NC-ND 4.0 | **yes** | local recall evaluation only; never committed or distributed | http://shuoyang1213.me/WIDERFACE/ |
+| Sample videos (Wikimedia Commons, Mixkit) | data |  | CC0 / public domain / CC BY-SA 3.0-4.0 / Mixkit Free License, per file |  | local testing only; never committed or distributed | docs/research/sample-videos.md |
+| Synthetic test fixtures | data |  | same as project |  | tests; generated, never committed as video | tests/fixtures/make_fixture_job.py |
+<!-- licenses:end -->
