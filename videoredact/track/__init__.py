@@ -14,7 +14,7 @@ from ..contracts.models import (AudioPlan, Box, DetectMeta, IndexDoc, Key, PlanD
                                 TrackObject, TracksDoc, VideoRef)
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 from .review import build_review, object_risk
-from .tracker import DEFAULTS, Camera, shots, track_class
+from .tracker import DEFAULTS, Camera, absorb_heads, shots, track_class
 
 LOW_SCORE = {"face": 0.5, "head": 0.45, "plate": 0.4, "text": 0.5}
 
@@ -167,6 +167,8 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
         stats[cls] = {**st, "objects": len(o), "apply_threshold": thr}
         progress(1 + i / max(1, len(dets)), 4, f"tracked {cls}")
         check_cancel(cancel)
+    if "head" in stats:
+        stats["head"]["absorbed_into_faces"] = absorb_heads(objs)
     face_thr = settings.threshold
     _flag_heads(objs, dets.get("face", {}), face_thr)
     pad = int(round(DEFAULTS["pad_s"] * fps))

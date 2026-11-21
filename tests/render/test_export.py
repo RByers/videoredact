@@ -184,3 +184,38 @@ def test_hygiene_audit_shape(tmp_path):
     assert next(c for c in r["checks"] if c["id"] == "spotlight")["status"] == "pass"
     bare = E.hygiene_audit(tmp_path / "nowhere")
     assert next(c for c in bare["checks"] if c["id"] == "spotlight")["status"] == "warn"
+
+
+def test_gate_needs_cluster_id_or_all_members_resolved(ready):
+    """Resolving one frame of a residual cluster must not clear the rest of it."""
+    from videoredact.contracts.models import Residual
+    from videoredact.verify import residual_clusters
+    rep = read_model(ready.verify_report, VerifyReport)
+    rep.residuals = [Residual(n=n, box=(100 + n, 50, 160 + n, 120), score=0.9, covered=0.0) for n in range(10, 20)]
+    atomic_write_json(ready.verify_report, rep)
+    (cl,) = residual_clusters(rep.residuals)
+    later = [m for m in cl["members"] if m != cl["id"]]
+    atomic_write_json(ready.review_state, ReviewState(resolved={later[3]: {"resolution": "not_sensitive"}}))
+    assert any("residual" in w for w in E.check_gate(ready))
+    atomic_write_json(ready.review_state, ReviewState(resolved={m: {"resolution": "x"} for m in later}))
+    assert any("residual" in w for w in E.check_gate(ready))             # one member still open
+    atomic_write_json(ready.review_state, ReviewState(resolved={cl["id"]: {"resolution": "not_sensitive"}}))
+    assert not any("residual" in w for w in E.check_gate(ready))
+    atomic_write_json(ready.review_state, ReviewState(resolved={m: {"resolution": "x"} for m in cl["members"]}))
+    assert not any("residual" in w for w in E.check_gate(ready))
+
+
+def test_render_swapped_after_gate_is_not_exported(ready, tmp_path, monkeypatch):
+    """TOCTOU: out.mp4 replaced between check_gate and the copy -> copy deleted, IntegrityError."""
+    real_gate = E.check_gate
+
+    def gate_then_swap(job):
+        why = real_gate(job)
+        with open(job.render_out, "r+b") as f:
+            f.seek(-100, 2)
+            f.write(b"\x00" * 100)
+        return why
+    monkeypatch.setattr(E, "check_gate", gate_then_swap)
+    with pytest.raises(IntegrityError):
+        E.export(ready, Settings(), dest_dir=str(tmp_path))
+    assert listing(tmp_path) == []

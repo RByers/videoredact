@@ -29,7 +29,7 @@ from ..common.video import display_box_to_planes, ffprobe_json, stream_rotation
 from ..contracts.models import IndexDoc, PlanDoc, RenderMeta, Residual, Settings, VerifyCheck, VerifyReport
 from . import hygiene, redetect
 
-__all__ = ["verify", "residual_item_id", "residual_clusters"]
+__all__ = ["verify", "residual_item_id", "residual_clusters", "split_residuals", "BLOCK_POLICY"]
 
 CHECK_IDS = ("frames", "pts", "coverage", "pixelate", "fidelity", "container", "metadata", "bytescan", "audio",
              "redetect")
@@ -56,28 +56,92 @@ def residual_clusters(residuals, max_gap: int = 3) -> list[dict]:
     UI shows one P0 item per visible face instead of one per frame. Each cluster: {id, n0, n1, box (union), score
     (max), members: [residual_item_id of every detection]}. `id` = residual_item_id of the first detection; the
     export gate treats a cluster as resolved when its id or any member id is resolved in review_state."""
+    # connected components: two detections belong together when their frames are <= max_gap apart and their boxes
+    # overlap (so the full-frame and tile detections of one face, and a face drifting across frames, form one item)
+    rs = sorted(residuals, key=lambda r: (r.n, r.box[0]))
+    parent = list(range(len(rs)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    lo = 0
+    for j, r in enumerate(rs):
+        while rs[lo].n < r.n - max_gap:
+            lo += 1
+        for i in range(lo, j):
+            if _same_thing(rs[i].box, r.box):
+                a, b = root(i), root(j)
+                if a != b:
+                    parent[max(a, b)] = min(a, b)
+    groups: dict[int, list] = {}
+    for j in range(len(rs)):
+        groups.setdefault(root(j), []).append(rs[j])
     out: list[dict] = []
-    open_: list[dict] = []
-    for r in sorted(residuals, key=lambda r: (r.n, r.box[0])):
-        hit = None
-        for c in open_:
-            if r.n - c["n1"] <= max_gap and _overlap(c["last"], r.box):
-                hit = c
-                break
-        mid = residual_item_id(r.n, r.box)
-        if hit is None:
-            hit = {"id": mid, "n0": r.n, "n1": r.n, "box": list(r.box), "score": r.score, "members": [], "last": r.box}
-            out.append(hit)
-            open_.append(hit)
-        hit["n1"], hit["last"] = r.n, r.box
-        hit["box"] = [min(hit["box"][0], r.box[0]), min(hit["box"][1], r.box[1]),
-                      max(hit["box"][2], r.box[2]), max(hit["box"][3], r.box[3])]
-        hit["score"] = max(hit["score"], r.score)
-        hit["members"].append(mid)
-        open_ = [c for c in open_ if r.n - c["n1"] <= max_gap]
-    for c in out:
-        c.pop("last")
+    for k in sorted(groups):
+        g = groups[k]
+        out.append({"id": residual_item_id(g[0].n, g[0].box), "n0": g[0].n, "n1": max(r.n for r in g),
+                    "box": [min(r.box[0] for r in g), min(r.box[1] for r in g), max(r.box[2] for r in g),
+                            max(r.box[3] for r in g)],
+                    "score": max(r.score for r in g), "members": [residual_item_id(r.n, r.box) for r in g]})
     return out
+
+
+# Residual triage. YuNet at the 0.2 detection threshold fires on hands, bottles, jacket folds, backs of heads and test
+# patterns; measured on real renders those false positives are low-score (mostly < 0.6) and short-lived, while an
+# unredacted face scores >= 0.7 on most frames and persists for as long as it is visible. A residual *cluster* (one
+# per visible thing, see residual_clusters) therefore blocks export (P0) only when it is
+#   - confident and persistent: >= MIN_HITS detections scoring >= HIT_SCORE and a peak >= BLOCK_SCORE, or
+#   - very confident even if brief: peak >= SURE_SCORE (a 1-2 frame dropout of an otherwise redacted face),
+# and its peak box is at least MIN_SIDE px on the short side. Everything else is informational (P2), kept in
+# report.validator["informational"] and never gating export. report.residuals holds only the blocking detections,
+# so the server and the export gate (which treat every residual as P0) need no change.
+BLOCK_POLICY = {"block_score": 0.7, "hit_score": 0.5, "min_hits": 3, "sure_score": 0.85, "min_side": 10.0,
+                "max_gap": 3}
+MAX_INFO = 300
+
+
+def _cluster_blocks(members: list, pol: dict) -> bool:
+    peak = max(members, key=lambda r: r.score)
+    side = min(peak.box[2] - peak.box[0], peak.box[3] - peak.box[1])
+    if side < pol["min_side"]:
+        return False
+    if peak.score >= pol["sure_score"]:
+        return True
+    hits = sum(1 for r in members if r.score >= pol["hit_score"])
+    return peak.score >= pol["block_score"] and hits >= pol["min_hits"]
+
+
+def split_residuals(residuals, policy: Optional[dict] = None) -> tuple[list, list[dict]]:
+    """(blocking residual detections, informational cluster summaries) per BLOCK_POLICY."""
+    pol = {**BLOCK_POLICY, **(policy or {})}
+    by_id = {residual_item_id(r.n, r.box): r for r in residuals}
+    blocking: list = []
+    info: list[dict] = []
+    for c in residual_clusters(residuals, pol["max_gap"]):
+        members = [by_id[m] for m in c["members"] if m in by_id]
+        if _cluster_blocks(members, pol):
+            blocking.extend(members)
+        else:
+            info.append({"id": c["id"], "prio": "P2", "n0": c["n0"], "n1": c["n1"],
+                         "box": [round(v, 1) for v in c["box"]], "score": round(c["score"], 3),
+                         "frames": len(members)})
+    info.sort(key=lambda c: (-c["score"], c["n0"]))
+    return blocking, info
+
+
+def _same_thing(a, b) -> bool:
+    """Link two detections only when they plausibly show the same thing: overlapping, similar size (<= 2x side
+    ratio) and centres within one box size. Stops chains across shot cuts / position jumps / different people."""
+    if not _overlap(a, b):
+        return False
+    sa, sb = max(a[2] - a[0], a[3] - a[1], 1e-6), max(b[2] - b[0], b[3] - b[1], 1e-6)
+    if max(sa, sb) / min(sa, sb) > 2.0:
+        return False
+    dx = (a[0] + a[2] - b[0] - b[2]) / 2
+    dy = (a[1] + a[3] - b[1] - b[3]) / 2
+    return (dx * dx + dy * dy) ** 0.5 <= min(sa, sb)
 
 
 def _overlap(a, b) -> bool:
@@ -437,6 +501,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         acc.fail("audio", m, status="warn")
 
     # ---- re-detection verdict + cache
+    n_raw = len(residuals)
+    residuals, info = split_residuals(residuals)
     residuals.sort(key=lambda r: (-r.score, r.n))
     if len(residuals) > MAX_RESIDUALS:
         acc.fail("redetect", f"{len(residuals)} residual detections (list truncated to {MAX_RESIDUALS})",
@@ -445,8 +511,12 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     if residuals:
         fr = sorted({r.n for r in residuals})
         acc.fail("redetect", f"{len(residuals)} detection(s) on {len(fr)} frame(s) not covered >= "
-                             f"{int(redetect.COVER_OK * 100)}% by redaction", status="warn")
+                             f"{int(redetect.COVER_OK * 100)}% by redaction (confident, persistent: blocking)",
+                 status="warn")
         acc.frames["redetect"].update(fr[:MAX_FRAMES_LISTED])
+    if info:
+        acc.fail("redetect", f"{len(info)} low-confidence/short uncovered cluster(s) listed as informational "
+                             f"(P2, not blocking)", status="pass")
     if yn is not None:
         atomic_write_json(job.verify_dir / "redetect_cache.json", cache_out, indent=None)
     residuals.sort(key=lambda r: (r.n, r.box[0]))
@@ -458,7 +528,9 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                           checks=checks, residuals=residuals,
                           validator={**val_info, "frames_redetected": redetected, "frames_inherited": inherited,
                                      "psnr_outside_min": round(psnr_min, 1) if psnr_min < 1e8 else None,
-                                     "exiftool_lines": n_ex, **{f"audio_{k}": v for k, v in ainfo.items()}},
+                                     "exiftool_lines": n_ex, "residual_policy": dict(BLOCK_POLICY),
+                                     "raw_residuals": n_raw, "informational": info[:MAX_INFO],
+                                     "informational_total": len(info), **{f"audio_{k}": v for k, v in ainfo.items()}},
                           incremental=bool(inherited))
     job.verify_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_json(job.verify_report, report)

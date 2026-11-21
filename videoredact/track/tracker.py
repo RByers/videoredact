@@ -354,3 +354,68 @@ def track_class(frames: dict[int, list], n_frames: int, fps: float, cls: str, ap
             objs.append({"cls": cls, "keys": keys, "flags": flags, "max_score": round(t.max_score(), 4),
                          "n_det": len(t.obs), "shot": shot, "first": min(t.obs), "last": max(t.obs)})
     return objs, st
+
+
+# ------------------------------------------------------------------------------------------------ head absorption
+def _box_at_keys(keys: list[list], n: int) -> Optional[list[float]]:
+    """Linear interpolation of an object's key boxes at frame n (None outside its span)."""
+    if n < keys[0][0] or n > keys[-1][0]:
+        return None
+    i = int(np.searchsorted([k[0] for k in keys], n, side="right")) - 1
+    a = keys[i]
+    if a[0] == n or i + 1 >= len(keys):
+        return list(a[1:5])
+    b = keys[i + 1]
+    t = (n - a[0]) / (b[0] - a[0])
+    return [a[j] + t * (b[j] - a[j]) for j in range(1, 5)]
+
+
+def _contains_frac(inner: Sequence[float], outer: Sequence[float]) -> float:
+    ix = max(0.0, min(inner[2], outer[2]) - max(inner[0], outer[0]))
+    iy = max(0.0, min(inner[3], outer[3]) - max(inner[1], outer[1]))
+    area = max(1e-6, (inner[2] - inner[0]) * (inner[3] - inner[1]))
+    return ix * iy / area
+
+
+def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6) -> int:
+    """Merge RTMO head objects into the face object of the same person (same shot): a head object whose det boxes
+    contain (>= 60 % of the face area) the face object's box on >= 60 % of the frames both cover (and >= 3 such
+    frames) is absorbed into that face object. The merged object's keys are the union of both key frame sets, each
+    box the union of both objects' (interpolated) boxes, so it covers every frame and pixel either object covered
+    (the union of two piecewise-linear boxes sampled at all knots of both, then interpolated linearly, contains
+    both: min of linear functions is concave, max convex). Several head fragments can join one face. Returns the
+    number of head objects absorbed (removed from objs)."""
+    faces = [o for o in objs if o["cls"] == "face"]
+    absorbed = 0
+    for h in [o for o in objs if o["cls"] == "head"]:
+        hdet = [k for k in h["keys"] if k[5] == "det"] or h["keys"]
+        best, best_hits = None, 0
+        for f in faces:
+            if f["shot"] != h["shot"]:
+                continue
+            common = hits = 0
+            for k in hdet:
+                fb = _box_at_keys(f["keys"], k[0])
+                if fb is None:
+                    continue
+                common += 1
+                if _contains_frac(fb, k[1:5]) >= 0.6:
+                    hits += 1
+            if common >= min_common and hits >= min_match * common and hits > best_hits:
+                best, best_hits = f, hits
+        if best is None:
+            continue
+        fk, hk = best["keys"], h["keys"]
+        by_n: dict[int, list] = {}
+        for n in sorted({k[0] for k in fk} | {k[0] for k in hk}):
+            fb, hb = _box_at_keys(fk, n), _box_at_keys(hk, n)
+            src = next((k for k in fk if k[0] == n), None) or next(k for k in hk if k[0] == n)
+            boxes = [b for b in (fb, hb) if b is not None]
+            u = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+            by_n[n] = [n, *[round(float(v), 2) for v in u], src[5], *src[6:]]
+        best["keys"] = [by_n[n] for n in sorted(by_n)]
+        best["n_det"] += h["n_det"]
+        best["first"], best["last"] = min(best["first"], h["first"]), max(best["last"], h["last"])
+        objs.remove(h)
+        absorbed += 1
+    return absorbed

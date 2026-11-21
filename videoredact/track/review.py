@@ -98,9 +98,19 @@ def build_review(objects: list[dict], n_frames: int, fps: float, params: dict) -
                       f"{len(os_)} short weak {cls} fragment(s) (<= {SHORT} detections, max score "
                       f"{best.get('max_score', 0):.2f}): redacted; ids "
                       + ", ".join(o["id"] for o in os_[:12]) + (" ..." if len(os_) > 12 else ""), 0.05))
+    weak_cands: dict[int, list] = {}
     for c in params.get("candidates", []):
+        if c.get("dets", 3) < 3 and c["score"] < 0.3:
+            # one/two-frame faint blips: one aggregated P3 item per second instead of one each
+            weak_cands.setdefault(c["n0"] // one_s, []).append(c)
+            continue
         items.append(("P3", "candidate", None, c["n0"], c["n1"], tuple(c["box"]),
                       f"possible face (score {c['score']:.2f}, below threshold) not redacted", c["score"] * 0.5))
+    for sec, cs in sorted(weak_cands.items()):
+        best = max(cs, key=lambda c: c["score"])
+        items.append(("P3", "candidate", None, min(c["n0"] for c in cs), max(c["n1"] for c in cs), tuple(best["box"]),
+                      f"{len(cs)} faint possible face(s) (max score {best['score']:.2f}, 1-2 frames each) not "
+                      f"redacted", best["score"] * 0.5))
     items.sort(key=lambda it: (PRIO_ORDER[it[0]], -it[7], it[3]))
     out = []
     for k, (prio, kind, obj, n0, n1, box, note, _) in enumerate(items, 1):

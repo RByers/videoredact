@@ -82,8 +82,10 @@ def check_gate(job: JobPaths) -> list[str]:
         why.append(f"verify FAILED ({', '.join(bad)})")
     state = read_model(job.review_state, ReviewState) if job.review_state.exists() else ReviewState()
     done = set(state.visited) | set(state.resolved)
+    # a cluster is resolved by its own id (what the review UI resolves) or by ALL its member ids; resolving one
+    # frame of a long cluster must not clear the rest
     open_res = [c for c in residual_clusters(rep.residuals)
-                if not (c["id"] in state.resolved or any(m in state.resolved for m in c["members"]))]
+                if not (c["id"] in state.resolved or all(m in state.resolved for m in c["members"]))]
     if open_res:
         why.append(f"{len(open_res)} open residual detection(s) (P0) from verify")
     if job.review.exists():
@@ -225,7 +227,15 @@ def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
         raise StageError(f"export: not enough free space on the destination ({free / 1e6:.0f} MB free, "
                          f"{size / 1e6:.0f} MB needed)", 2)
     progress(0, 1, "export: gate open")
+    meta = read_model(job.render_meta, RenderMeta)
+    verified_sha = read_model(job.verify_report, VerifyReport).render_sha256
     dest, sha = _copy_to(job.render_out, d, final, progress, cancel, 0.0, 0.95)
+    if sha != meta.sha256 or sha != verified_sha:
+        # TOCTOU: render/out.mp4 was replaced between the gate check and the copy; never ship unverified bytes
+        dest.unlink(missing_ok=True)
+        log.error("export aborted: copied bytes %s != verified render %s", sha, meta.sha256)
+        raise IntegrityError("export: the render changed after the gate check (copied bytes do not match the "
+                             "verified render); nothing kept, re-run verify")
     written = [final]
     rep_name = None
     if include_report:
@@ -235,7 +245,6 @@ def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
         _strip_xattrs(d / rep_name)
         written.append(rep_name)
     _remove_appledouble(d, written)
-    meta = read_model(job.render_meta, RenderMeta)
     atomic_write_json(job.export_manifest, ExportManifest(
         exported_at=now_iso(), dest_dir=str(d), dest_name=final, output_sha256=sha,
         source_sha256=doc.source.sha256 or _marker_sha(job) or "", plan_rev=meta.plan_rev,
