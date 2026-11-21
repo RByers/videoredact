@@ -1,7 +1,6 @@
 """Batches, job lifecycle (run / cancel / retry / purge), logs, audit, SSE and polling progress."""
 from __future__ import annotations
 
-import asyncio
 import json
 import shutil
 import time
@@ -12,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
+from ..common import notify
 from ..common.jobs import load_job
 from ..common.jsonio import atomic_write_json, file_lock, read_json, read_model
 from ..common.log import audit_check
@@ -308,6 +308,7 @@ async def events(request: Request, ctx: Ctx = Depends(get_ctx), duration: Option
         t0 = last_ping = time.monotonic()
         yield b"retry: 3000\n\n"
         while not ctx.shutting_down.is_set():
+            g = notify.generation()
             for ev in await run_in_threadpool(collect_events, ctx, cur):
                 yield ev
             now = time.monotonic()
@@ -318,9 +319,10 @@ async def events(request: Request, ctx: Ctx = Depends(get_ctx), duration: Option
                 yield b": ping\n\n"
             if await request.is_disconnected():
                 return
-            # sleep in short slices so a server shutdown ends the stream promptly (uvicorn waits for it)
-            deadline = time.monotonic() + (1.0 if duration is None or duration > 3 else 0.25)
-            while time.monotonic() < deadline and not ctx.shutting_down.is_set():
-                await asyncio.sleep(0.1)
+            # Wake on a change notification (our own writes, and the worker's via its notify pipe; shutdown sends
+            # one too), else re-scan once a second: writes from processes we did not spawn (a CLI worker),
+            # heartbeat ageing, and the 1/s progress rate limit.
+            tick = 1.0 if duration is None else max(0.0, min(1.0, t0 + duration - now))
+            await notify.wait_change_async(g, tick)
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no", "Connection": "keep-alive"})

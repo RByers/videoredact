@@ -7,10 +7,10 @@ import shutil
 import signal
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Optional
 
+from ..common import notify
 from ..common.jsonio import atomic_write_json, read_json
 from ..common.log import now_iso
 from ..common.progress import Cancelled, FileCancel
@@ -92,7 +92,7 @@ def run_worker(work: Path, drain: bool = False, stop: Optional[threading.Event] 
     drain=True returns when nothing is runnable (CLI `run`). A second non-drain worker refuses to start while a
     live one exists. SIGTERM/SIGINT (main thread) stop the loop; a running stage is re-queued, not cancelled."""
     work = Path(work)
-    stop = stop or threading.Event()
+    stop = stop or notify.Event()
     if not drain and worker_status(work)["alive"] and worker_status(work)["pid"] != os.getpid():
         return
     if threading.current_thread() is threading.main_thread():
@@ -101,6 +101,7 @@ def run_worker(work: Path, drain: bool = False, stop: Optional[threading.Event] 
                 signal.signal(sig, lambda *_: stop.set())
             except (ValueError, OSError):
                 pass
+    notify.listen_parent()                 # spawned by the server: its writes (new work) wake our idle wait
     recover(work)
     hb = _Heartbeat(work)
     hb.beat()
@@ -108,14 +109,13 @@ def run_worker(work: Path, drain: bool = False, stop: Optional[threading.Event] 
     awake = _Awake()
     try:
         while not stop.is_set():
+            g = notify.generation()
             claimed = claim_next(work, os.getpid())
             if claimed is None:
                 awake.release()
-                hb.current = None
-                hb.beat()
                 if drain:
                     break
-                stop.wait(poll_s)
+                notify.wait_change(g, poll_s)      # in-process enqueue/stop wakes us at once; else poll
                 continue
             job, stage = claimed
             awake.ensure()
@@ -139,6 +139,7 @@ def run_worker(work: Path, drain: bool = False, stop: Optional[threading.Event] 
         awake.release()
         hb.halt.set()
         (work / "worker.json").unlink(missing_ok=True)
+        notify.changed()
 
 
 def _refresh(work: Path, job) -> None:
@@ -149,13 +150,3 @@ def _refresh(work: Path, job) -> None:
             refresh_batch(work, bid)
     except Exception:  # noqa: BLE001
         pass
-
-
-def sleep_until(pred, timeout: float, step: float = 0.05) -> bool:
-    """Test helper: poll pred() until true or timeout."""
-    t0 = time.monotonic()
-    while time.monotonic() - t0 < timeout:
-        if pred():
-            return True
-        time.sleep(step)
-    return bool(pred())

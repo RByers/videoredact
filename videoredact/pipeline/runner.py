@@ -59,6 +59,7 @@ def _probe_from_index(job: JobPaths) -> Optional[FileProbe]:
 class _ProgressWriter:
     """Stage progress callback: writes jobs/<id>/progress.json at most once per second and copies fraction/msg
     into job.json every 5 s (so the queue view survives a restart)."""
+    MIN_INTERVAL_S = 1.0
 
     def __init__(self, job: JobPaths, stage: str, echo: Optional[ProgressFn]):
         self.job, self.stage, self.echo = job, stage, echo
@@ -68,7 +69,7 @@ class _ProgressWriter:
         if self.echo:
             self.echo(done, total, msg)
         now = time.monotonic()
-        if now - self.t < 1.0 and done < total:
+        if now - self.t < self.MIN_INTERVAL_S and done < total:
             return
         self.t = now
         self.write("running", done, total, msg)

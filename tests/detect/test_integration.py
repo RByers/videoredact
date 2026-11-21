@@ -45,7 +45,7 @@ def test_pipeline_on_real_clip(tmp_path):
     from videoredact.motion import compute_motion
     from videoredact.track import draft_plan, follow_object, track
     st = Settings(preset="balanced")
-    job = job_from_clip(src, tmp_path, seconds=2.0, start=30.0, settings=st)
+    job = job_from_clip(src, tmp_path, seconds=1.0, start=30.0, settings=st)       # 30 frames: enough to track
     compute_motion(job, st)
     r = detect(job, st)
     assert r.stats["ms_per_frame"] > 0
@@ -69,12 +69,15 @@ def test_pipeline_on_real_clip(tmp_path):
     assert keys[0][0] == n0 and keys[0][5] == "manual" and set(stopped) == {"forward"}
 
 
-def test_detect_resumes_after_cancel(tmp_path):
+def test_detect_resumes_after_cancel(tmp_path, monkeypatch):
     src = _need()
     from jobutil import job_from_clip
-    from videoredact.detect import CHUNK_FRAMES, detect
+    import videoredact.detect as det_mod
+    from videoredact.detect import detect
+    monkeypatch.setattr(det_mod, "CHUNK_FRAMES", 8)      # small checkpoints so a short clip spans several
+    CHUNK_FRAMES = det_mod.CHUNK_FRAMES
     st = Settings(preset="fast")
-    job = job_from_clip(src, tmp_path, seconds=2.0, start=10.0, settings=st)
+    job = job_from_clip(src, tmp_path, seconds=0.7, start=10.0, settings=st)       # ~21 frames: 2 chunks + tail
 
     class After:
         def __init__(self, k):
@@ -84,7 +87,7 @@ def test_detect_resumes_after_cancel(tmp_path):
             self.k -= 1
             return self.k < 0
     with pytest.raises(Cancelled):
-        detect(job, st, cancel=After(CHUNK_FRAMES + 10))
+        detect(job, st, cancel=After(CHUNK_FRAMES + 4))
     assert not job.detect_meta.exists() and not job.detections("scrfd10g").exists()
     assert (job.detect_dir / "checkpoint.json").exists()
     r = detect(job, st)

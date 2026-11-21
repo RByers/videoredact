@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -321,9 +320,7 @@ def test_calibration_endpoints(work):
     with registry.override(calibrate=fake_calibrate):
         r = c.post("/api/calibration/run")
         assert r.status_code == 202 and r.json() == {"started": True}
-        t0 = time.time()
-        while c.app.state.ctx.bench_state["running"] and time.time() - t0 < 10:
-            time.sleep(0.05)
+        c.app.state.ctx.bench_thread.join(10)
     assert seen and not (work / "bench.running").exists()
     assert c.app.state.ctx.bench_state["fraction"] == 1.0
     # busy worker -> 409
@@ -346,9 +343,7 @@ def test_calibration_not_implemented_reported_over_state(work):
         raise NotImplementedError("stub")
     with registry.override(calibrate=stub):
         assert c.post("/api/calibration/run").status_code == 202
-        t0 = time.time()
-        while c.app.state.ctx.bench_state["running"] and time.time() - t0 < 10:
-            time.sleep(0.05)
+        c.app.state.ctx.bench_thread.join(10)
     st = c.app.state.ctx.bench_state
     assert st["done"] and "not implemented" in st["error"]
 
@@ -495,6 +490,19 @@ def parse_sse(text: str) -> list[tuple[str, dict]]:
     return out
 
 
+def iter_sse(lines):
+    """(event, data) pairs from an iterator of SSE lines, read as they arrive (blocking)."""
+    ev = data = None
+    for line in lines:
+        if line.startswith("event: "):
+            ev = line[7:]
+        elif line.startswith("data: "):
+            data = json.loads(line[6:])
+        elif line == "" and ev:
+            yield ev, data
+            ev = data = None
+
+
 def test_sse_snapshot_and_changes(work, fake_stages):
     c = make_client(work)
     bs = c.post("/api/batches", json={"paths": [str(work / "stick" / "a.mp4")], "settings": _settings()}).json()
@@ -503,7 +511,7 @@ def test_sse_snapshot_and_changes(work, fake_stages):
     update_job(j, lambda d: setattr(d.stages["ingest"], "state", "running"))
     atomic_write_json(j.progress, ProgressDoc(job_id=jid, stage="ingest", state="running", done=3, total=10,
                                               fraction=0.3, rate=1.0, msg="copy", updated=now_iso()))
-    r = c.get("/api/events", params={"for": 1.0})
+    r = c.get("/api/events", params={"for": 0})                 # for=0: the snapshot only
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     assert r.headers["cache-control"] == "no-store"
     evs = parse_sse(r.text)
@@ -519,21 +527,23 @@ def test_sse_snapshot_and_changes(work, fake_stages):
 
 
 def test_sse_streams_updates_while_open(work, fake_stages):
-    import threading
     c = make_client(work)
     bs = c.post("/api/batches", json={"paths": [str(work / "stick" / "a.mp4")], "settings": _settings()}).json()
     jid = bs["jobs"][0]["id"]
     j = JobPaths.for_id(jid, work)
-
-    def later():
-        time.sleep(0.6)
+    msgs = []
+    with c.stream("GET", "/api/events", params={"for": 30}) as r:
+        lines = r.iter_lines()
+        for ev, d in iter_sse(lines):
+            if ev == "job":
+                msgs.append(d["stages"]["ingest"]["msg"])
+                break                                            # initial snapshot received
         update_job(j, lambda d: setattr(d.stages["ingest"], "msg", "changed-later"))
-    t = threading.Thread(target=later)
-    t.start()
-    r = c.get("/api/events", params={"for": 2.0})
-    t.join()
-    msgs = [d["stages"]["ingest"]["msg"] for e, d in parse_sse(r.text) if e == "job"]
-    assert msgs[0] == "" and "changed-later" in msgs            # initial snapshot, then the change
+        for ev, d in iter_sse(lines):                            # the write wakes the stream at once
+            if ev == "job":
+                msgs.append(d["stages"]["ingest"]["msg"])
+                break
+    assert msgs == ["", "changed-later"]                         # initial snapshot, then the change
 
 
 def test_progress_polling_fallback(work, fake_stages):
@@ -551,22 +561,30 @@ def test_progress_polling_fallback(work, fake_stages):
     assert r["worker"]["alive"] is False
 
 
-def test_real_worker_progress_is_written_during_stage(work, fake_stages):
+def test_real_worker_progress_is_written_during_stage(work, fake_stages, monkeypatch):
     import threading
+    from videoredact.common import notify
+    from videoredact.pipeline import runner
+    monkeypatch.setattr(runner._ProgressWriter, "MIN_INTERVAL_S", 0.0)     # no 1/s throttle: every step lands
     c = make_client(work)
     bs = c.post("/api/batches", json={"paths": [str(work / "stick" / "a.mp4")], "settings": _settings()}).json()
     jid = bs["jobs"][0]["id"]
-    fakestages.BEHAVIOUR["ingest"] = {"delay": 1.5, "steps": 3}
-    t = threading.Thread(target=pipeline.run_worker, args=(work, True))
+    fakestages.BEHAVIOUR["ingest"] = {"steps": 3, "gate_from": 1}         # hold ingest after step 1 of 3
+    gate = fakestages.gate("ingest")
+    t = threading.Thread(target=pipeline.run_worker, args=(work, True), daemon=True)
     t.start()
-    seen = None
-    t0 = time.time()
-    while time.time() - t0 < 10 and seen is None:
+    seen = []
+
+    def mid_stage():
         p = c.get("/api/progress").json()["progress"]
-        seen = next((x for x in p if x["stage"] == "ingest" and x["total"] == 3 and x["done"] >= 1), None)
-        time.sleep(0.05)
-    t.join(30)
-    assert seen and seen["state"] == "running" and 0 < seen["fraction"] < 1 and seen["msg"].startswith("ingest")
+        seen[:] = [x for x in p if x["stage"] == "ingest" and x["total"] == 3 and x["done"] >= 1]
+        return bool(seen)
+    try:
+        assert notify.wait_for(mid_stage, 10)
+    finally:
+        gate.set()
+        t.join(30)
+    assert seen[0]["state"] == "running" and 0 < seen[0]["fraction"] < 1 and seen[0]["msg"].startswith("ingest")
     assert c.get(f"/api/jobs/{jid}").json()["progress"]["stage"] == "plan"       # last stage wrote final doc
 
 

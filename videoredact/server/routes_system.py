@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse, JSONResponse
 
 from .. import __version__
-from ..common import eta, licenses, presets
+from ..common import eta, licenses, notify, presets
 from ..common.progress import Cancelled
 from ..common.video import VIDEO_EXTS
 from ..contracts import dump
@@ -192,6 +192,7 @@ def run_calibration(ctx: Ctx = Depends(get_ctx)):
 
     def progress(done: float, total: float, msg: str = "") -> None:
         st.update(fraction=min(1.0, done / total) if total else 0.0, msg=msg)
+        notify.changed()                    # bench_state is in memory: tell SSE streams
 
     def runner() -> None:
         try:
@@ -206,6 +207,7 @@ def run_calibration(ctx: Ctx = Depends(get_ctx)):
         finally:
             st.update(running=False, done=True)
             marker.unlink(missing_ok=True)
+            notify.changed()
     ctx.bench_thread = threading.Thread(target=runner, daemon=True, name="vr-bench")
     ctx.bench_thread.start()
     return JSONResponse({"started": True}, status_code=202)

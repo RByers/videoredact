@@ -40,22 +40,9 @@ def _reset_fakes():
 
 
 @pytest.fixture(scope="session")
-def fx_work(tmp_path_factory):
-    """One work root holding BOTH fixture jobs (j_fixture0001 rendered + j_manual0001), built once."""
-    from videoredact.common.paths import tool
-    try:
-        tool("ffmpeg")
-        tool("ffprobe")
-    except FileNotFoundError:
-        pytest.skip("ffmpeg/ffprobe not found (set VIDEOREDACT_ROOT)")
-    from make_fixture_job import make_fixture
-    work = tmp_path_factory.mktemp("srv_fixture")
-    prev = os.environ.get("VIDEOREDACT_WORK")
-    make_fixture(work, render=True)
-    make_fixture(work, render=True, manual=True)
-    if prev:
-        os.environ["VIDEOREDACT_WORK"] = prev
-    return work
+def fx_work(fixture_work):
+    """One work root holding BOTH fixture jobs (j_fixture0001 rendered + j_manual0001); see tests/conftest.py."""
+    return fixture_work
 
 
 @pytest.fixture

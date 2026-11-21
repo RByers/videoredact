@@ -7,7 +7,6 @@ import os
 import signal
 import subprocess
 import sys
-import time
 import urllib.request
 from pathlib import Path
 
@@ -26,6 +25,22 @@ def call(path, token, body=None, method=None):
         return json.loads(r.read() or b"null")
 
 
+def events(token):
+    """(event, data) pairs from the server's SSE stream, as they arrive (blocking reads, no polling)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/events?for=60", headers={"X-VR-Token": token})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        ev = data = None
+        for raw in r:
+            line = raw.decode().rstrip("\n")
+            if line.startswith("event: "):
+                ev = line[7:]
+            elif line.startswith("data: "):
+                data = json.loads(line[6:])
+            elif line == "" and ev:
+                yield ev, data
+                ev = data = None
+
+
 def test_serve_end_to_end(work):
     env = {**os.environ, "VIDEOREDACT_WORK": str(work), "VIDEOREDACT_STAGE_PLUGIN": "fakestages",
            "PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tests" / "server")]),
@@ -37,26 +52,24 @@ def test_serve_end_to_end(work):
         line = p.stdout.readline()
         assert f"http://127.0.0.1:{PORT}/?t=" in line
         token = line.split("?t=")[1].strip()
-        t0 = time.time()
-        while time.time() - t0 < 20:
-            try:
-                h = call("/api/health", token)
-                if h["worker"]["alive"]:
-                    break
-            except OSError:
-                pass
-            time.sleep(0.2)
-        assert h["worker"]["alive"]
-        worker_pid = h["worker"]["pid"]
-        assert worker_pid != p.pid and pid_alive(worker_pid)
-        b = call("/api/batches", token, {"paths": [str(work / "stick" / "a.mp4")], "settings": {}})
-        t0 = time.time()
-        while time.time() - t0 < 30:
-            j = call("/api/jobs", token)[0]
-            if j["status"] == "review":
+        stream = events(token)            # the socket is bound before the URL is printed: connecting can't race
+        b = None
+        job_status = batch_state = None
+        for ev, d in stream:
+            if ev == "worker" and d["alive"]:
+                worker_pid = d["pid"]
+                if b is None:             # queue work once the supervised worker is up
+                    b = call("/api/batches", token, {"paths": [str(work / "stick" / "a.mp4")], "settings": {}})
+            elif ev == "job":
+                job_status = d["status"]
+            elif ev == "batch" and b and d["id"] == b["id"]:
+                batch_state = d["state"]
+            if job_status == "review" and batch_state == "done":
                 break
-            time.sleep(0.3)
-        assert j["status"] == "review" and call(f"/api/batches/{b['id']}", token)["state"] == "done"
+        stream.close()
+        assert job_status == "review" and call(f"/api/batches/{b['id']}", token)["state"] == "done"
+        assert worker_pid != p.pid and pid_alive(worker_pid)
+        assert call("/api/health", token)["worker"]["pid"] == worker_pid
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/health", timeout=5)
             raise AssertionError("request without token must fail")
@@ -68,8 +81,6 @@ def test_serve_end_to_end(work):
             p.wait(30)
         except subprocess.TimeoutExpired:
             p.kill()
-    if worker_pid:
-        t0 = time.time()
-        while pid_alive(worker_pid) and time.time() - t0 < 10:
-            time.sleep(0.2)
-        assert not pid_alive(worker_pid), "worker must stop with the server"
+    assert p.returncode == 0
+    # serve waits for (and reaps) its worker before exiting, so it is already gone
+    assert worker_pid and not pid_alive(worker_pid), "worker must stop with the server"

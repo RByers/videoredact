@@ -5,14 +5,22 @@ from __future__ import annotations
 import json
 import os
 import threading
-import time
 
+from videoredact.common import notify
 from videoredact.common.progress import Cancelled, StageError, StageResult
 from videoredact.contracts.models import STAGES
 
 BEHAVIOUR: dict[str, dict] = {}
 CALLS: list[tuple[str, str]] = []
-GATES: dict[str, threading.Event] = {}      # stage -> event the fake waits for (in-process tests)
+GATES: dict[str, threading.Event] = {}      # stage -> event the fake waits for (in-process tests); use gate()
+GATE_TIMEOUT_S = 60.0
+
+
+def gate(stage: str) -> threading.Event:
+    """Hold `stage` (in-process) until the returned event is set. Waiting is notification-driven (common.notify):
+    set() and cancel_job() wake the fake at once, no polling."""
+    GATES[stage] = notify.Event()
+    return GATES[stage]
 
 
 def _behaviour(stage: str) -> dict:
@@ -34,19 +42,15 @@ def make(stage: str):
         if b.get("notimpl"):
             raise NotImplementedError(f"fake {stage}")
         steps = int(b.get("steps", 3))
-        delay = float(b.get("delay", 0.0))
-        gate = GATES.get(stage)
+        gate_from = int(b.get("gate_from", 0))      # first step that waits for the gate
+        g = GATES.get(stage)
         for i in range(steps):
             progress(i, steps, f"{stage} {i}")
-            if gate is not None:
-                while not gate.wait(0.05):
-                    if cancel.is_set():
-                        raise Cancelled()
-            end = time.monotonic() + delay / max(1, steps)
-            while time.monotonic() < end:
-                if cancel.is_set():
-                    raise Cancelled()
-                time.sleep(0.02)
+            if b.get("hang"):                         # worker subprocess tests: runs until the process is killed
+                threading.Event().wait()
+            if g is not None and i >= gate_from:
+                if not notify.wait_for(lambda: g.is_set() or cancel.is_set(), GATE_TIMEOUT_S):
+                    raise TimeoutError(f"fake {stage}: gate never opened")
             if cancel.is_set():
                 raise Cancelled()
         if b.get("fail"):

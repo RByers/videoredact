@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
+from ..common import notify
 from ..common.paths import PKG_DIR, REPO_DIR, work_root
 from . import routes_job, routes_jobs, routes_review, routes_system
 from .core import ApiError, Ctx, new_token
@@ -85,12 +86,36 @@ def _chrome_cmd(url: str, profile: Path) -> Optional[list[str]]:
     return None
 
 
-def spawn_worker(work: Path) -> subprocess.Popen:
-    env = {**os.environ, "VIDEOREDACT_WORK": str(work), "PYTHONUNBUFFERED": "1",
+def spawn_worker(work: Path, on_exit=None) -> subprocess.Popen:
+    """Start `videoredact worker` with notify pipes both ways (common.notify): its state writes wake our SSE
+    streams at once, our writes (a queued batch) wake it, and its exit calls on_exit."""
+    rfd, nenv = notify.pipe_for_child()
+    child_w = int(nenv[notify.ENV])
+    wake_r, wake_w = os.pipe()
+    env = {**os.environ, "VIDEOREDACT_WORK": str(work), "PYTHONUNBUFFERED": "1", **nenv,
+           notify.WAKE_ENV: str(wake_r),
            "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_DIR), os.environ.get("PYTHONPATH", "")]))}
-    log = open(work / "worker.log", "ab")
-    return subprocess.Popen([sys.executable, "-m", "videoredact", "worker"], cwd=REPO_DIR, env=env, stdin=subprocess.DEVNULL,
-                            stdout=log, stderr=log, start_new_session=True)
+    try:
+        with open(work / "worker.log", "ab") as log:
+            p = subprocess.Popen([sys.executable, "-m", "videoredact", "worker"], cwd=REPO_DIR, env=env,
+                                 stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
+                                 pass_fds=(child_w, wake_r))
+    except BaseException:
+        os.close(rfd)
+        os.close(wake_w)
+        raise
+    finally:
+        os.close(child_w)
+        os.close(wake_r)
+    notify.add_peer(wake_w)
+
+    def exited() -> None:
+        p.wait()
+        notify.remove_peer(wake_w)
+        if on_exit:
+            on_exit()
+    notify.pump(rfd, exited)
+    return p
 
 
 class WorkerSupervisor(threading.Thread):
@@ -98,24 +123,27 @@ class WorkerSupervisor(threading.Thread):
 
     def __init__(self, work: Path):
         super().__init__(daemon=True, name="vr-supervisor")
-        self.work, self.proc, self.halt = work, None, threading.Event()
+        self.work, self.proc, self.halt, self.wake = work, None, threading.Event(), threading.Event()
 
     def run(self) -> None:
         from ..pipeline import worker_status
         while not self.halt.is_set():
             if self.proc is None or self.proc.poll() is not None:
                 if not worker_status(self.work)["alive"]:           # someone else (CLI `worker`) may be running
-                    self.proc = spawn_worker(self.work)
-            self.halt.wait(5.0)
+                    self.proc = spawn_worker(self.work, on_exit=self.wake.set)
+            self.wake.wait(5.0)                                     # our worker exiting wakes us at once
+            self.wake.clear()
 
     def begin_stop(self) -> None:
         """Non-blocking: stop respawning and SIGTERM the worker (its running stage is re-queued, not lost)."""
         self.halt.set()
+        self.wake.set()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
 
     def kill(self) -> None:
         self.halt.set()
+        self.wake.set()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
 
@@ -159,6 +187,7 @@ def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Opt
     def on_signal() -> None:
         # Runs on the first ^C / SIGTERM: end SSE streams and start the worker's shutdown in parallel with uvicorn's.
         ctx.shutting_down.set()
+        notify.changed()                             # wake SSE streams so they see shutting_down
         if sup:
             sup.begin_stop()
 

@@ -45,27 +45,32 @@ def have_ffmpeg() -> bool:
 
 
 @pytest.fixture(scope="session")
-def fixture_job(tmp_path_factory):
-    """The synthetic fixture job (rendered), built once per session. Skips without ffmpeg."""
+def fixture_work(tmp_path_factory) -> Path:
+    """One work root holding BOTH fixture jobs (j_fixture0001 rendered + j_manual0001), built once per session and
+    shared by every suite (read-only: tests copy a job or the whole root before mutating). Skips without ffmpeg."""
     if not have_ffmpeg():
         pytest.skip("ffmpeg/ffprobe not found (set VIDEOREDACT_ROOT)")
     from make_fixture_job import make_fixture
     work = tmp_path_factory.mktemp("fixture_work")
     prev = os.environ.get("VIDEOREDACT_WORK")
-    job = make_fixture(work, render=True)
+    make_fixture(work, render=True)
+    make_fixture(work, render=True, manual=True)
     if prev:
         os.environ["VIDEOREDACT_WORK"] = prev
-    return job
+    return work
 
 
 @pytest.fixture(scope="session")
-def manual_job(tmp_path_factory):
+def fixture_job(fixture_work):
+    """The synthetic fixture job (rendered)."""
+    from make_fixture_job import JOB_ID
+    from videoredact.common.paths import JobPaths
+    return JobPaths.for_id(JOB_ID, fixture_work)
+
+
+@pytest.fixture(scope="session")
+def manual_job(fixture_work):
     """Manual-only fixture job (decision 11: no detections, no motion data)."""
-    if not have_ffmpeg():
-        pytest.skip("ffmpeg/ffprobe not found (set VIDEOREDACT_ROOT)")
-    from make_fixture_job import make_fixture
-    prev = os.environ.get("VIDEOREDACT_WORK")
-    job = make_fixture(tmp_path_factory.mktemp("manual_work"), render=True, manual=True)
-    if prev:
-        os.environ["VIDEOREDACT_WORK"] = prev
-    return job
+    from make_fixture_job import MANUAL_JOB_ID
+    from videoredact.common.paths import JobPaths
+    return JobPaths.for_id(MANUAL_JOB_ID, fixture_work)

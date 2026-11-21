@@ -121,7 +121,7 @@ def test_detect_flow_end_to_end(tmp_path):
     stick = vols / "STICK"
     stick.mkdir(parents=True)
     src = stick / "talk.mp4"
-    subprocess.run([str(ffmpeg), "-v", "error", "-ss", "3", "-i", str(sample), "-t", "3", "-vf", "scale=640:-2",
+    subprocess.run([str(ffmpeg), "-v", "error", "-ss", "3", "-i", str(sample), "-t", "1.5", "-vf", "scale=640:-2",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(src)], check=True)
     c = _client(work, vols)
     s = Settings(preset="fast")

@@ -13,11 +13,14 @@ from typing import Any, Iterable, Iterator, TypeVar
 
 from pydantic import BaseModel
 
+from . import notify
+
 M = TypeVar("M", bound=BaseModel)
 
 
 def atomic_write_bytes(path: str | Path, data: bytes) -> None:
-    """Write via temp file in the same dir + fsync + rename: readers never see a partial file."""
+    """Write via temp file in the same dir + fsync + rename: readers never see a partial file. Then
+    notify.changed(), so SSE streams and waiters see the new state at once."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
@@ -31,6 +34,7 @@ def atomic_write_bytes(path: str | Path, data: bytes) -> None:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp)
         raise
+    notify.changed()
 
 
 def atomic_write_json(path: str | Path, data: Any, indent: int | None = 1) -> None:

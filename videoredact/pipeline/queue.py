@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from ..common import eta
+from ..common import eta, notify
 from ..common.jobs import create_job, load_job
 from ..common.jsonio import atomic_write_json, file_lock, read_model
 from ..common.log import now_iso
@@ -272,6 +272,7 @@ def cancel_job(job: JobPaths) -> None:
             upd(job, mark)
         if flag:
             job.cancel_flag.write_text(now_iso())
+            notify.changed()
 
 
 def retry(job: JobPaths, stage: Optional[str] = None) -> list[str]:

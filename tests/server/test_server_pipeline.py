@@ -20,7 +20,7 @@ from videoredact.common.paths import JobPaths, batch_path
 from videoredact.common.progress import Cancelled
 from videoredact.contracts.models import BatchDoc, OVERNIGHT_STAGES, Settings
 from videoredact.pipeline import QueueError, queue
-from videoredact.pipeline.worker import sleep_until
+from videoredact.common import notify
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -167,15 +167,15 @@ def test_retry_named_stage_requeues_upstream_cancelled(work, fake_stages):
 
 def test_cancel_queued_and_running(work, fake_stages):
     b, (j1, j2) = mk_batch(work, ("a.mp4", "b.mov"))
-    gate = fakestages.GATES["detect"] = threading.Event()
+    gate = fakestages.gate("detect")
     t = threading.Thread(target=drain, args=(work,))
     t.start()
-    assert sleep_until(lambda: states(j1)["detect"] == "running", 10)
+    assert notify.wait_for(lambda: states(j1)["detect"] == "running", 10)
     pipeline.cancel_job(j1)
     assert j1.cancel_flag.exists() and states(j1)["track"] == "cancelled" and states(j1)["plan"] == "cancelled"
     assert states(j1)["detect"] == "running"                       # still stopping
-    assert sleep_until(lambda: states(j1)["detect"] == "cancelled", 10)
-    assert sleep_until(lambda: not j1.cancel_flag.exists(), 5)
+    assert notify.wait_for(lambda: states(j1)["detect"] == "cancelled", 10)
+    assert notify.wait_for(lambda: not j1.cancel_flag.exists(), 5)
     gate.set()
     t.join(30)
     assert not t.is_alive()
@@ -216,14 +216,17 @@ def test_recover_dead_worker(work, fake_stages):
 
 def test_worker_stop_requeues_running_stage(work, fake_stages):
     _, (j,) = mk_batch(work)
-    fakestages.GATES["motion"] = threading.Event()
-    stop = threading.Event()
-    t = threading.Thread(target=pipeline.run_worker, args=(work, False, stop, 0.05))
+    fakestages.gate("motion")
+    stop = notify.Event()
+    t = threading.Thread(target=pipeline.run_worker, args=(work, False, stop), daemon=True)
     t.start()
-    assert sleep_until(lambda: states(j)["motion"] == "running", 10)
-    assert pipeline.worker_status(work)["current"] == {"job_id": j.id, "stage": "motion"}
-    stop.set()
-    t.join(15)
+    try:
+        # claim_next marks the stage running just before the worker records it as `current`: wait for both
+        assert notify.wait_for(lambda: states(j)["motion"] == "running" and
+                               pipeline.worker_status(work)["current"] == {"job_id": j.id, "stage": "motion"}, 10)
+    finally:
+        stop.set()
+        t.join(15)
     assert not t.is_alive()
     assert states(j)["motion"] == "queued"                         # resumable, not cancelled
     assert load_job(j).stages["motion"].msg.startswith("interrupted")
@@ -232,17 +235,17 @@ def test_worker_stop_requeues_running_stage(work, fake_stages):
 def test_second_worker_refuses_while_first_alive(work, fake_stages):
     from videoredact.common.jsonio import atomic_write_json
     from videoredact.common.log import now_iso
-    other = subprocess.Popen(["sleep", "30"])
+    other = subprocess.Popen(["cat"], stdin=subprocess.PIPE)        # any live process that is not us
     try:
         atomic_write_json(work / "worker.json", {"pid": other.pid, "started": now_iso(), "heartbeat": now_iso(),
                                                  "current": None})
         assert pipeline.worker_status(work)["alive"]
         t0 = time.monotonic()
-        pipeline.run_worker(work, drain=False, poll_s=0.05)        # returns at once: a live worker exists
+        pipeline.run_worker(work, drain=False)                     # returns at once: a live worker exists
         assert time.monotonic() - t0 < 2
         assert (work / "worker.json").exists()                     # ...and did not delete the other's file
     finally:
-        other.kill()
+        other.stdin.close()
         other.wait()
     assert not pipeline.worker_status(work)["alive"]               # dead pid -> not alive
 
@@ -260,15 +263,25 @@ def test_unimplemented_stage_is_recorded_as_failed(work):
 
 
 def test_kill9_worker_mid_stage_resumes(work):
+    rfd, nenv = notify.pipe_for_child()          # the worker pings this pipe on every state write
+    wfd = int(nenv[notify.ENV])
     env = {**os.environ, "VIDEOREDACT_WORK": str(work), "VIDEOREDACT_STAGE_PLUGIN": "fakestages",
            "PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tests" / "server")]),
-           "FAKE_LOG": str(work / "calls.log"), "FAKE_BEHAVIOUR": json.dumps({"detect": {"delay": 120, "steps": 4}}),
-           "VIDEOREDACT_NO_CAFFEINATE": "1"}
+           "FAKE_LOG": str(work / "calls.log"), "FAKE_BEHAVIOUR": json.dumps({"detect": {"hang": True}}),
+           "VIDEOREDACT_NO_CAFFEINATE": "1", **nenv}
     _, (j,) = mk_batch(work)
     py = sys.executable
-    w1 = subprocess.Popen([py, "-m", "videoredact", "worker"], env=env, cwd=REPO)
+    w1 = subprocess.Popen([py, "-m", "videoredact", "worker"], env=env, cwd=REPO, pass_fds=(wfd,))
+    os.close(wfd)
     try:
-        assert sleep_until(lambda: states(j)["detect"] == "running", 30)
+        def in_detect():           # the fake detect has started (and hangs): its first progress.json is on disk
+            try:
+                return json.loads(j.progress.read_text())["msg"] == "detect 0"
+            except (OSError, ValueError):
+                return False
+        with os.fdopen(rfd, "rb", buffering=0) as pings:
+            while not in_detect():
+                assert pings.read(4096), "worker exited before detect started"     # blocks until the next write
         assert load_job(j).stages["detect"].worker_pid == w1.pid
         assert states(j)["ingest"] == "done"
         w1.send_signal(signal.SIGKILL)
@@ -277,7 +290,7 @@ def test_kill9_worker_mid_stage_resumes(work):
         if w1.poll() is None:
             w1.kill()
     assert states(j)["detect"] == "running"                        # crashed mid-stage: state left behind
-    env2 = {**env, "FAKE_BEHAVIOUR": "{}"}
+    env2 = {k: v for k, v in env.items() if k != notify.ENV} | {"FAKE_BEHAVIOUR": "{}"}
     w2 = subprocess.run([py, "-m", "videoredact", "worker", "--drain"], env=env2, cwd=REPO, timeout=120)
     assert w2.returncode == 0
     d = load_job(j)

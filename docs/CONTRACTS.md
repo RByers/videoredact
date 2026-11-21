@@ -19,7 +19,10 @@ Status: frozen 2026-11-21 for the four parallel workstreams. Code is authoritati
    `tests/fixtures/make_fixture_job.py WORK [--render]` (§11). No video, model or other large file is ever committed.
 4. Every on-disk JSON document has `"schema": "videoredact.<doc>/<major>"` and validates with
    `videoredact.contracts.validate_file(path)`. Write files only with `common.jsonio.atomic_write_json`/`write_jsonl_gz`
-   (temp + rename): readers (server, UI) poll them while the worker writes.
+   (temp + rename): readers (server, UI) re-read them while the worker writes. Each atomic write is also a change
+   notification (`common.notify`): it wakes in-process waiters at once and crosses the server <-> worker pipes, so
+   SSE and the idle worker react immediately; the 1 s re-scan is only a fallback. Tests wait with
+   `notify.wait_for(pred, timeout)` (or on the notify pipe of a worker subprocess), never with sleeps or polling.
 
 ## 1. Workstreams and file ownership
 | Stream | Owns (code + its tests) | Produces |
@@ -283,7 +286,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `DELETE /api/jobs/{jid}?confirm=<jid>` | | 204 (purge; 409 while running) |
 | `GET /api/jobs/{jid}/log/{stage}?tail=200` | | `text/plain` |
 | `GET /api/jobs/{jid}/audit` | | `{ok, bad_seq, entries: [AuditEntry]}` |
-| `GET /api/events` | | SSE: `progress` ProgressDoc (≤ 1/s/job), `job` JobSummary, `batch` BatchSummary, `worker` `{alive, pid, heartbeat, current}`, `bench` `{fraction, msg, done}`; `: ping` every 15 s |
+| `GET /api/events` | | SSE: `progress` ProgressDoc (≤ 1/s/job), `job` JobSummary, `batch` BatchSummary, `worker` `{alive, pid, heartbeat, current}`, `bench` `{fraction, msg, done}`; `: ping` every 15 s. `?for=<s>` ends the stream after that long (`for=0`: initial snapshot only) |
 | `GET /api/progress` | | polling fallback `{jobs: [JobSummary], progress: [ProgressDoc], worker}` |
 | `GET /api/jobs/{jid}/proxy.mp4` · `/render.mp4` | | `video/mp4`, HTTP Range (206) |
 | `GET /api/jobs/{jid}/index` | | `IndexDoc` |

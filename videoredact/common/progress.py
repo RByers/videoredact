@@ -62,17 +62,19 @@ class StageResult:
 
 
 class FileCancel:
-    """Cancel token backed by a flag file (jobs/<id>/CANCEL), checked at most every 0.5 s."""
+    """Cancel token backed by a flag file (jobs/<id>/CANCEL), checked at most every 0.5 s, and at once after a
+    change notification in this process (common.notify; cancel_job sends one)."""
 
     def __init__(self, flag: Path, event: threading.Event | None = None):
-        self.flag, self.event, self._t, self._v = flag, event, 0.0, False
+        self.flag, self.event, self._t, self._v, self._g = flag, event, 0.0, False, -1
 
     def is_set(self) -> bool:
+        from . import notify
         if self.event is not None and self.event.is_set():
             return True
-        now = time.monotonic()
-        if now - self._t > 0.5:
-            self._t, self._v = now, self.flag.exists()
+        now, g = time.monotonic(), notify.generation()
+        if now - self._t > 0.5 or g != self._g:
+            self._t, self._v, self._g = now, self.flag.exists(), g
         return self._v
 
 
