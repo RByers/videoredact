@@ -1,10 +1,11 @@
 // JS mirror of common/plan.py materialise (CONTRACTS.md 5.2) and common/paint.py cell_grid (5.3).
 // Line-by-line port; golden vectors: tests/golden/materialize_vectors.json (tests/web/materialize.test.mjs and
 // selftest.html?golden=1). Plain functions on JSON-shaped plan/motion data. No DOM access (runs under node).
-export const MEASURED = ["det", "manual"];
+export const MEASURED = ["det", "manual", "prop"];
 const DEFAULT_GEOMETRY = { margin_pct: 0.0, margin_up_pct: 0.0, min_margin_px: 8.0 };
 const MIN_CONF = 0.3;
 const IDENT = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+export const LAG_FRAMES = 8; // motion margin covers at most this many frames of the key-to-key speed
 
 export function compose(A, B) { // A after B; operation order is normative
   return [A[0] * B[0] + A[1] * B[3], A[0] * B[1] + A[1] * B[4], A[0] * B[2] + A[1] * B[5] + A[2],
@@ -64,7 +65,20 @@ function magMargin(a, b, mag) {
   const dc = Math.max(Math.abs((b[1] + b[3]) - (a[1] + a[3])), Math.abs((b[2] + b[4]) - (a[2] + a[4]))) / 2.0;
   let gm = 0.0;
   for (let m = a[0] + 1; m <= Math.min(b[0], mag.length - 1); m++) gm = Math.max(gm, mag[m]);
-  return 0.5 * dc + gm;
+  return lag(dc, a, b) + gm;
+}
+
+// half of a key-to-key displacement d, capped at LAG_FRAMES frames of the average speed d / (b.n - a.n)
+function lag(d, a, b) { return 0.5 * d * Math.min(1.0, 2.0 * LAG_FRAMES / Math.max(1, b[0] - a[0])); }
+
+// motion-margin weight at fraction t between keys a and b: 0 at measured keys, 1 at non-measured, parabolic between
+function ramp(a, b, t) {
+  if (a[5] === "prop" || b[5] === "prop") return 0.0; // tracker-measured gap, compacted to <= 1 px
+  const ma = MEASURED.includes(a[5]), mb = MEASURED.includes(b[5]);
+  if (ma && mb) return 4.0 * t * (1.0 - t);
+  if (ma) return t * (2.0 - t);
+  if (mb) return 1.0 - t * t;
+  return 1.0;
 }
 
 // raw undilated box at n -> [x0,y0,x1,y1,kind,mm] or null outside the span
@@ -97,10 +111,10 @@ export function rawBox(obj, n, ctx) {
   if (scene && ctx.reliable(a[0], b[0])) {
     const fa = ctx.warp(a, a[0], n), fb = ctx.warp(b, b[0], n);
     const box = [0, 1, 2, 3].map(j => fa[j] + t * (fb[j] - fa[j]));
-    return [box[0], box[1], box[2], box[3], "scene", 0.5 * Math.max(...[0, 1, 2, 3].map(j => Math.abs(fa[j] - fb[j])))];
+    return [box[0], box[1], box[2], box[3], "scene", ramp(a, b, t) * lag(Math.max(...[0, 1, 2, 3].map(j => Math.abs(fa[j] - fb[j]))), a, b)];
   }
   return [a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2]), a[3] + t * (b[3] - a[3]),
-    a[4] + t * (b[4] - a[4]), "interp", magMargin(a, b, mag)];
+    a[4] + t * (b[4] - a[4]), "interp", ramp(a, b, t) * magMargin(a, b, mag)];
 }
 
 export function boxAt(obj, n, ctx) { const r = rawBox(obj, n, ctx); return r === null ? null : r.slice(0, 5); }

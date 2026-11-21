@@ -129,15 +129,20 @@ for obj in plan.objects in order, skipping enabled == false:
   [s0, s1] = obj.span or [keys[0].n, keys[-1].n];  skip if n outside;  scene = obj.follow == "scene" and ctx has T
   i = last key with key.n <= n
   if keys[i].n == n:  box = key, kind = key.kind; a, b = neighbour keys (or the key itself)
-                      mm = 0 if kind in {det, manual} else MAG(a, b)
+                      mm = 0 if kind in {det, manual, prop} else MAG(a, b)
   elif n < keys[0].n or n > keys[-1].n:  k = nearest end key
                       if scene and reliable(k.n, n): box = warp(k, k.n, n), kind = "scene", mm = 0
                       else: box = k, kind = "hold", mm = 0
   else: a = keys[i], b = keys[i+1], t = (n - a.n) / (b.n - a.n)
         if scene and reliable(a.n, b.n): fa = warp(a, a.n, n); fb = warp(b, b.n, n)
-             box = fa + t·(fb - fa) per coordinate, kind = "scene", mm = 0.5·max_j |fa_j - fb_j|
-        else: box = a + t·(b - a) per coordinate, kind = "interp", mm = MAG(a, b)
-  MAG(a, b) = 0.5·max(|Δcx|, |Δcy|) + max(mag[a.n+1 .. b.n])   (Δc = centre(b) - centre(a); no mag → 0)
+             box = fa + t·(fb - fa) per coordinate, kind = "scene", mm = R·LAG(max_j |fa_j - fb_j|)
+        else: box = a + t·(b - a) per coordinate, kind = "interp", mm = R·MAG(a, b)
+  MAG(a, b) = LAG(max(|Δcx|, |Δcy|)) + max(mag[a.n+1 .. b.n])   (Δc = centre(b) - centre(a); no mag → 0)
+  LAG(d) = 0.5·d·min(1, 2·LAG_FRAMES / (b.n - a.n)), LAG_FRAMES = 8   (at most 8 frames of the average
+      key-to-key speed: slow motion over a long gap gets a small margin)
+  R = ramp(a, b, t), measured = kind in {det, manual, prop}:  0 if a or b is prop (tracker gap, compacted to 1 px);
+      both measured 4t(1-t); only a t(2-t); only b 1-t²;
+      neither 1   (0 at a measured key, rising to the full margin mid-gap / at a pad key: no step at keys)
   w = x1 - x0, h = y1 - y0, mm = min(mm, max(w, h))
   g = render.classes[cls] (default {0, 0, 8}), s = render.margin_scale
   mx = max(g.min_margin_px, s·g.margin_pct·w) + mm;  my = max(g.min_margin_px, s·g.margin_pct·h) + mm;  up = s·g.margin_up_pct·h

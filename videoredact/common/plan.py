@@ -12,10 +12,11 @@ from typing import Any, Iterable, Optional, Sequence
 
 from pydantic import BaseModel
 
-MEASURED = ("det", "manual")
+MEASURED = ("det", "manual", "prop")
 DEFAULT_GEOMETRY = {"margin_pct": 0.0, "margin_up_pct": 0.0, "min_margin_px": 8.0}
 MIN_CONF = 0.3
 IDENT = (1.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+LAG_FRAMES = 8          # motion margin covers at most this many frames of the key-to-key speed (CONTRACTS.md §5.2)
 
 
 def _d(x: Any) -> Any:
@@ -81,12 +82,35 @@ def shot_bounds(n: int, n_frames: int, cuts: Sequence[int] = ()) -> tuple[int, i
     return (cs[i - 1] if i > 0 else 0), (cs[i] - 1 if i < len(cs) else n_frames - 1)
 
 
+def _lag(d: float, a: Sequence, b: Sequence) -> float:
+    """Half of a key-to-key displacement d, capped at LAG_FRAMES frames of the average speed d / (b.n - a.n): slow
+    motion across a long gap gets a small margin, fast motion across a short gap keeps half the distance."""
+    return 0.5 * d * min(1.0, 2.0 * LAG_FRAMES / max(1, b[0] - a[0]))
+
+
 def _mag_margin(a: Sequence, b: Sequence, mag: Sequence[float]) -> float:
     dc = max(abs((b[1] + b[3]) - (a[1] + a[3])), abs((b[2] + b[4]) - (a[2] + a[4]))) / 2.0
     gm = 0.0
     for m in range(a[0] + 1, min(b[0], len(mag) - 1) + 1):
         gm = max(gm, mag[m])
-    return 0.5 * dc + gm
+    return _lag(dc, a, b) + gm
+
+
+def _ramp(a: Sequence, b: Sequence, t: float) -> float:
+    """Weight of the motion margin at fraction t between keys a and b: 0 at a measured key, 1 at a non-measured
+    one, parabolic in between (interpolation error grows with the distance from the measured keys), so the margin
+    has no step where an interpolated stretch meets a key (CONTRACTS.md §5.2). Next to a `prop` key it is 0: the
+    tracker measured every frame in between and its keys are compacted to <= 1 px of the straight line."""
+    if a[5] == "prop" or b[5] == "prop":
+        return 0.0
+    ma, mb = a[5] in MEASURED, b[5] in MEASURED
+    if ma and mb:
+        return 4.0 * t * (1.0 - t)
+    if ma:
+        return t * (2.0 - t)
+    if mb:
+        return 1.0 - t * t
+    return 1.0
 
 
 def raw_box(obj: dict, n: int, ctx: Optional[MotionCtx] = None):
@@ -119,9 +143,10 @@ def raw_box(obj: dict, n: int, ctx: Optional[MotionCtx] = None):
     if scene and ctx.reliable(a[0], b[0]):
         fa, fb = ctx.warp(a, a[0], n), ctx.warp(b, b[0], n)
         box = tuple(fa[j] + t * (fb[j] - fa[j]) for j in range(4))
-        return box[0], box[1], box[2], box[3], "scene", 0.5 * max(abs(fa[j] - fb[j]) for j in range(4))
+        return (box[0], box[1], box[2], box[3], "scene",
+                _ramp(a, b, t) * _lag(max(abs(fa[j] - fb[j]) for j in range(4)), a, b))
     return (a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2]), a[3] + t * (b[3] - a[3]),
-            a[4] + t * (b[4] - a[4]), "interp", _mag_margin(a, b, mag))
+            a[4] + t * (b[4] - a[4]), "interp", _ramp(a, b, t) * _mag_margin(a, b, mag))
 
 
 def box_at(obj: dict, n: int, ctx: Optional[MotionCtx] = None):
