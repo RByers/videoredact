@@ -21,6 +21,9 @@ def _settings(a):
         s.classes[c] = ClassToggle(enabled=c in (a.classes or "").split(","))
     if a.no_head:
         s.classes["face"] = ClassToggle(enabled=True, head_fallback=False)
+    if getattr(a, "manual", False):          # manual-only flow: detect + track + motion skipped
+        s.detect.enabled = False
+        s.motion.enabled = False
     return s
 
 
@@ -149,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--threshold", type=float)
         p.add_argument("--style", default="pixelate", choices=["pixelate", "solid"])
         p.add_argument("--audio", default="keep", choices=["keep", "drop"])
+        p.add_argument("--manual", action="store_true", help="manual-only flow: skip detection and motion")
 
     p = sub.add_parser("serve", help="web app + worker on 127.0.0.1")
     p.add_argument("--port", type=int, default=0)
