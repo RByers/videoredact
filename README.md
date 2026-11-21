@@ -99,7 +99,7 @@ It leaves out samples, work folders, prototypes and the dev venv. On the target 
   in-browser `prompt()`). A clip with clean output, such as the 8 s talking-head test, passes with 0 residuals. A
   faster batch-review UI for residuals (contact sheet) is the most important missing piece.
 - **Fragmented head tracks.** The head fallback produces many short tracks: 24 objects on an 8 s single-person clip. Many review items are "track lost" for a face that a face track already covers.
-- **Crowds over-redact.** Crowd clips over-redact and generate hundreds of review items, about 450 per 8 s on a dense crowd.
+- **Crowds over-redact.** Crowd clips over-redact and generate hundreds of review items, about 450 per 8 s on a dense crowd. On the 10 s stage interview (balanced) the plan has 57 objects (15 face tracks, 42 audience/speaker head tracks) and 102 review items, of which only 6 are P1 (must be visited) and the rest are P2/P3 hints. Detect took 154 s, against a predicted ~135 s.
 - **Detection is slow.** Measured on the M1 at 1080p, detect costs about 5 / 35 / 63 machine-minutes per video-minute for fast / balanced / thorough. Thorough does not fit 10 minutes of video into one night, and the setup screen says so. The ETA model uses these numbers. Measured on an 8 s 720p clip (balanced): predicted 2 min 13 s, actual 1 min 31 s. Early in a detect stage the live queue ETA can be far too high (it showed 22 min at 0 %) until progress settles.
 - `bin/redact bench` (or the setup screen) calibrates the ETA model on this machine in about 20 s. Estimates work before calibration (built-in defaults) and after it.
 - **RTMO on CoreML** crashes on frames with no people. Those frames are re-run on CPU automatically, which is slower.
