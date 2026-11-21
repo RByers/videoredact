@@ -79,6 +79,8 @@ if [ ! -f "$REQ" ]; then
      --no-header --no-annotate -o "$REQ"
 fi
 "$UV" pip install --python "$PY" -r "$REQ" pip
+# opencv and PyAV each bundle libavdevice with the same ObjC class names; rename opencv's (see the script).
+"$PY" -I "$SCRIPT_DIR/patch_cv2_objc.py"
 # Offline wheel cache for: uv pip install --no-index --find-links vendor/wheels -r requirements.txt
 "$PY" -m pip download -q -r "$REQ" -d "$V/wheels" --only-binary=:all:
 

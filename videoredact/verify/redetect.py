@@ -24,7 +24,7 @@ def model_sha256(path: Path) -> str:
 
 class YuNet:
     def __init__(self, model: Path, threshold: float = 0.2, tiles_every: int = 2):
-        import cv2   # noqa: PLC0415 - imported lazily (importing cv2 beside PyAV prints harmless ObjC warnings)
+        import cv2   # noqa: PLC0415 - imported lazily
         self.cv2 = cv2
         self.thr = threshold
         self.tiles_every = max(0, tiles_every)

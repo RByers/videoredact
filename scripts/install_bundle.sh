@@ -35,6 +35,7 @@ export UV_CACHE_DIR="$R/vendor/cache/uv"
 UV="$R/vendor/uv/uv"
 "$UV" venv -q --python 3.12 "$R/.venv"
 "$UV" pip install -q --python "$R/.venv/bin/python" --no-index --find-links "$R/vendor/wheels" -r "$R/requirements.txt"
+"$R/.venv/bin/python" -I "$R/scripts/patch_cv2_objc.py"
 rm -rf "$R/vendor/cache"
 
 echo "== smoke test"
