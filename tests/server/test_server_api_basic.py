@@ -317,10 +317,14 @@ def test_calibration_endpoints(work):
 
 def test_calibration_not_implemented_reported_over_state(work):
     c = make_client(work)
-    assert c.post("/api/calibration/run").status_code == 202
-    t0 = time.time()
-    while c.app.state.ctx.bench_state["running"] and time.time() - t0 < 10:
-        time.sleep(0.05)
+
+    def stub(*a):
+        raise NotImplementedError("stub")
+    with registry.override(calibrate=stub):
+        assert c.post("/api/calibration/run").status_code == 202
+        t0 = time.time()
+        while c.app.state.ctx.bench_state["running"] and time.time() - t0 < 10:
+            time.sleep(0.05)
     st = c.app.state.ctx.bench_state
     assert st["done"] and "not implemented" in st["error"]
 

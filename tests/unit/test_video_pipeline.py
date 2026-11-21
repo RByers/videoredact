@@ -107,5 +107,9 @@ def test_skipped_deps_are_satisfied(manual_job):
     def ingest_done(d):
         d.stages["ingest"].state = "done"
     update_job(job, ingest_done)
-    with pytest.raises(NotImplementedError):    # deps satisfied (skipped track) -> reaches the WS-DETECT stub
+    from videoredact.pipeline import registry
+
+    def reached(*a, **k):
+        raise NotImplementedError("reached")
+    with registry.override(plan=reached), pytest.raises(NotImplementedError):   # deps satisfied (skipped track)
         run_stage(job, "plan")

@@ -471,8 +471,8 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/presets":
             return self.j(presets_public())
         if p == "/api/hygiene":
-            return self.j({"ok": False, "findings": [{"severity": "warn", "path": str(M.work / "tmp"),
-                                                       "detail": "mock: work root is not excluded from Time Machine"}]})
+            return self.j({"checks": [{"id": "time_machine", "status": "warn",
+                                        "detail": "mock: work root is not excluded from Time Machine"}]})
         if p == "/api/volumes":
             return self.j([{"path": str(M.work / "stick"), "name": "MOCKSTICK", "total_bytes": 64_000_000_000,
                             "free_bytes": 21_000_000_000, "writable": True, "removable": True},

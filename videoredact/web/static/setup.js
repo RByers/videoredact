@@ -13,7 +13,8 @@ export async function mount(root) {
   const [pre, vols, hyg] = await Promise.all([api.presets(), api.volumes(), api.hygiene().catch(() => null)]);
   let settings = structuredClone(pre.defaults);
   const saved = store.get();
-  if (saved && saved.settings) settings = { ...settings, ...saved.settings, schema: pre.defaults.schema };
+  if (saved && saved.settings) settings = { ...settings, ...Object.fromEntries(Object.entries(saved.settings).filter(([k]) => k in pre.defaults)), schema: pre.defaults.schema };
+  const hygBad = hyg && Array.isArray(hyg.checks) ? hyg.checks.filter(c => c.status !== "pass") : [];
   for (const k of ["face", "plate", "text"]) settings.classes[k] = { ...(pre.defaults.classes[k] || { enabled: false }), ...(settings.classes[k] || {}) };
 
   const st = { vol: null, files: [], probes: {}, selected: new Set(), est: null, estErr: null, busy: false };
@@ -133,7 +134,7 @@ export async function mount(root) {
           h("span", { class: "dim" }, "mute ranges can be set per video in review")),
         h("div", { class: "row" }, h("label", {}, "Encoder quality"),
           h("select", { onchange: e => setS("quality", e.target.value) }, ["standard", "archival"].map(q => h("option", { value: q, selected: settings.quality === q }, q === "standard" ? "standard (VideoToolbox, fast)" : "archival (software, slow)"))))),
-      hyg && hyg.findings && hyg.findings.length ? h("div", { class: "panel warnbox" }, h("b", {}, "Hygiene warnings"), hyg.findings.map(f => h("div", {}, f.detail || JSON.stringify(f)))) : null);
+      hygBad.length ? h("div", { class: "panel warnbox" }, h("b", {}, "Hygiene warnings"), hygBad.map(f => h("div", {}, f.detail || JSON.stringify(f)))) : null);
   }
   const $thr = () => { const e = settingsBox.querySelector("#thrv"); if (e) e.textContent = settings.threshold.toFixed(2); };
   const $buf = () => { const e = settingsBox.querySelector("#bufv"); if (e) e.textContent = Math.round(settings.margin_scale * 100) + "%"; };

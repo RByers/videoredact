@@ -20,8 +20,10 @@ SAMPLE = "interview_mabille_720p.webm"
 
 
 def _need():
-    from conftest import have_ffmpeg
-    if not have_ffmpeg():
+    from videoredact.common.paths import tool
+    try:
+        tool("ffmpeg"), tool("ffprobe")
+    except FileNotFoundError:
         pytest.skip("ffmpeg not found")
     if not all(model_path(m["file"]).exists() for k, m in MODELS.items() if k in ("scrfd10g", "rtmo_m")):
         pytest.skip("models not installed")

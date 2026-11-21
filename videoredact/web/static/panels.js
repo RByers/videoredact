@@ -298,10 +298,12 @@ function outputPane() {
     else if (!S.verify) r.push("No verify report.");
     else {
       if (!S.verifyCurrent || S.verify.plan_rev !== planRev()) r.push(`The verify report is for plan rev ${S.verify.plan_rev}, the plan is rev ${planRev()}: render + verify again.`);
-      if (S.verify.status !== "pass") r.push(`Verify status is ${S.verify.status.toUpperCase()}: export is blocked until it passes${S.verify.residuals.length ? " (fix the " + S.verify.residuals.length + " residual(s) below)" : ""}.`);
+      if (S.verify.status === "fail") r.push(`Verify status is FAIL: export is blocked until it passes${S.verify.residuals.length ? " (fix the " + S.verify.residuals.length + " residual(s) below)" : ""}.`);
     }
     const p0 = S.items.filter(i => i.prio === "P0" && !i.resolution).length;
     if (p0) r.push(`${p0} blocking (P0) review item(s) are still open.`);
+    const p1 = S.items.filter(i => i.prio === "P1" && !i.visited && !i.resolution).length;
+    if (p1) r.push(`${p1} P1 review item(s) not visited yet.`);
     if (!dest.trim()) r.push("Choose an export destination.");
     return r;
   }
@@ -389,7 +391,7 @@ function outputPane() {
     const nm = h("input", { type: "text", class: "grow", value: name, placeholder: "redacted_" + S.jid + " (default; never the source name)", oninput: e => { name = e.target.value; } });
     const box = h("div", { class: "group" }, h("h3", {}, "3. Export"),
       h("div", { class: "row" }, h("label", {}, "Folder"), destIn,
-        volumes ? h("select", { onchange: e => { if (e.target.value) { dest = e.target.value.replace(/\/$/, "") + "/redacted"; render(); } } }, h("option", { value: "" }, "pick volume..."), volumes.filter(v => v.writable).map(v => h("option", { value: v.path }, v.name))) : null),
+        volumes ? h("select", { onchange: e => { if (e.target.value) { dest = e.target.value.replace(/\/$/, ""); render(); } } }, h("option", { value: "" }, "pick volume..."), volumes.filter(v => v.writable && v.name !== "Work disk").map(v => h("option", { value: v.path }, v.name))) : null),
       h("div", { class: "row" }, h("label", {}, "Name"), nm), h("label", { class: "chk" }, h("input", { type: "checkbox", checked: report, onchange: e => { report = e.target.checked; } }), "also write the verify report next to the video"),
       mkReasons(), h("div", { class: "row" }, btn),
       ex.state === "done" ? h("div", { class: "okbox small" }, `Exported ${ex.args && ex.args.dest_dir ? "to " + ex.args.dest_dir + "/" + (ex.args.name || "") : ""} (${fmtClock(ex.finished)})`) : null);
@@ -399,6 +401,6 @@ function outputPane() {
     try { await api.exportJob(S.jid, dest.trim(), name.trim(), report); toast("Export queued", "ok", 2500); }
     catch (e) { toast(e instanceof ApiError && e.status === 409 ? "Gate: " + (e.detail || "export refused") : "Export failed: " + (e.detail || e.message), "err", 9000); }
   }
-  api.volumes().then(v => { volumes = v; const stick = v.find(x => x.removable && x.writable); if (stick && !dest) { dest = stick.path.replace(/\/$/, "") + "/redacted"; } if (!el.classList.contains("hidden")) render(); }).catch(() => { });
+  api.volumes().then(v => { volumes = v; const stick = v.find(x => x.removable && x.writable); if (stick && !dest) { dest = stick.path.replace(/\/$/, ""); } if (!el.classList.contains("hidden")) render(); }).catch(() => { });
   return { el, render, progress };
 }

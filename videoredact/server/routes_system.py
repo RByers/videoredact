@@ -67,10 +67,12 @@ def volumes(ctx: Ctx = Depends(get_ctx)):
             continue                     # the boot volume is a symlink to / on macOS: never offered
         v = _volume(Path(e.path))
         if v:
+            v.removable = True           # anything mounted under /Volumes (the boot disk symlink is skipped)
             out.append(v)
     w = _volume(ctx.work)
     if w:
         w.name = "Work disk"
+        w.removable = False
         out.append(w)
     return [dump(v) for v in out]
 

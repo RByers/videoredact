@@ -334,7 +334,8 @@ def test_follow_object(fxc):
             assert fxc.post(f"/api/jobs/{FJ}/follow-object", json=bad).status_code == 422, bad
     with registry.override(follow_object=lambda *a: ([], [], {})):
         assert fxc.post(f"/api/jobs/{FJ}/follow-object", json={"n": 20, "box": [1, 1, 5, 5]}).status_code == 409
-    assert fxc.post(f"/api/jobs/{FJ}/follow-object", json={"n": 20, "box": [1, 1, 5, 5]}).status_code == 501
+    r = fxc.post(f"/api/jobs/{FJ}/follow-object", json={"n": 20, "box": [40, 40, 80, 80]})
+    assert r.status_code != 501, r.text                                            # real track.follow_object
 
 
 # ------------------------------------------------------------------------------------------------ review / verify

@@ -33,7 +33,8 @@ class Ctx:
     token: str
     dev: bool = False
     port: Optional[int] = None                       # set by serve(); None = accept any port on a loopback host
-    volumes_root: Path = Path("/Volumes")
+    # VIDEOREDACT_VOLUMES: a folder whose subfolders stand in for mounted sticks (demos / tests without hardware)
+    volumes_root: Path = field(default_factory=lambda: Path(os.environ.get("VIDEOREDACT_VOLUMES") or "/Volumes"))
     extra_roots: list[Path] = field(default_factory=list)
     reserved_ids: dict[str, int] = field(default_factory=dict)
     bench_thread: Optional[threading.Thread] = None
