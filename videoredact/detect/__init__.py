@@ -188,13 +188,13 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                 continue
             check_cancel(cancel)
             th_img = thumbnail(img)
-            fs = n in full_set or n == start
+            fs = "cut" if n == start else full_set.get(n, False)
             if motion is None and prev_thumb is not None and th_img.shape == prev_thumb.shape:
                 if float(np.abs(th_img - prev_thumb).mean()) > SCENE_CHANGE_MAD:
-                    fs = True
+                    fs = "cut"
             prev_thumb = th_img
-            n_full_set += fs
-            cache.new_frame(n, th_img, force=fs)
+            n_full_set += bool(fs)
+            cache.new_frame(n, th_img, force=bool(fs))
             for d, (views, subsets) in frame_jobs(n, cfg, det_ids, rects, fs).items():
                 t0 = time.perf_counter()
                 out = dets[d].detect(img, views, cache=cache, subsets=subsets)

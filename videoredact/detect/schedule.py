@@ -47,9 +47,17 @@ def preset_config(name: str) -> dict:
     return cfg
 
 
-def frame_jobs(n: int, cfg: dict, det_ids: list[str], rects: dict[tuple[str, str], list], full_set: bool
+# What a "full set" frame forces, by trigger. A cut (no tracks yet) runs everything; fast motion (tracks exist but
+# move far between sparse tile passes) runs every native-tile pass and full frames, not the expensive 2x tiles
+# (P13: on a moving-camera street clip 11 % of frames were motion-triggered and 2x tiles there cost +25 %).
+FORCED = {"cut": {"full", "tiles", "up2"}, "motion": {"full", "tiles"}}
+
+
+def frame_jobs(n: int, cfg: dict, det_ids: list[str], rects: dict[tuple[str, str], list], full_set
                ) -> dict[str, tuple[tuple[str, ...], dict]]:
-    """{det_id: (views, subsets)} to run on frame n. rects[(det_id, view)] = all tile rects of that view."""
+    """{det_id: (views, subsets)} to run on frame n. rects[(det_id, view)] = all tile rects of that view.
+    full_set: False, True / "cut" (everything) or "motion" (FORCED["motion"])."""
+    forced = FORCED["cut"] if full_set is True else FORCED.get(full_set or "", set())
     out = {}
     stagger = cfg.get("stagger", False)
     for d in det_ids:
@@ -60,13 +68,13 @@ def frame_jobs(n: int, cfg: dict, det_ids: list[str], rects: dict[tuple[str, str
             if every <= 0:
                 continue
             if v == "full":
-                if full_set or n % every == 0:
+                if v in forced or n % every == 0:
                     views_run.append(v)
                 continue
             all_r = rects.get((d, v), [])
             if not all_r:
                 continue
-            if full_set or every == 1:
+            if v in forced or every == 1:
                 views_run.append(v)
             elif stagger:
                 sub = [r for i, r in enumerate(all_r) if (n + i) % every == 0]
@@ -80,11 +88,14 @@ def frame_jobs(n: int, cfg: dict, det_ids: list[str], rects: dict[tuple[str, str
     return out
 
 
-def full_set_frames(n_frames: int, cuts: list[int] | None, mag: list[float] | None, thr: float) -> set[int]:
-    s = {0}
-    for c in cuts or []:
-        s.update(range(c, min(n_frames, c + FULL_SET_AFTER_CUT)))
+def full_set_frames(n_frames: int, cuts: list[int] | None, mag: list[float] | None, thr: float) -> dict[int, str]:
+    """{n: "cut" | "motion"} for frames that force passes (frame 0 counts as a cut)."""
+    s: dict[int, str] = {}
     for i, m in enumerate(mag or []):
         if m > thr:
-            s.add(i)
+            s[i] = "motion"
+    s[0] = "cut"
+    for c in cuts or []:
+        for k in range(c, min(n_frames, c + FULL_SET_AFTER_CUT)):
+            s[k] = "cut"
     return s

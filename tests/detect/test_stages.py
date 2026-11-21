@@ -134,7 +134,13 @@ def test_schedule_stagger_and_full_set():
     views, subsets = frame_jobs(5, cfg, ["scrfd10g"], rects, True)["scrfd10g"]
     assert "tiles" in views and "tiles" not in subsets       # full set = all tiles
     fs = full_set_frames(100, [40], [0.0] * 50 + [20.0] + [0.0] * 49, 8.0)
-    assert {0, 40, 41, 42, 50} <= fs and 43 not in fs
+    assert fs == {0: "cut", 40: "cut", 41: "cut", 42: "cut", 50: "motion"}
+    rects[("scrfd10g", "up2")] = make_tiles(1920, 1080, 320)
+    cfg2 = preset_config("balanced")
+    views, _ = frame_jobs(7, cfg2, ["scrfd10g"], rects, "motion")["scrfd10g"]
+    assert "tiles" in views and "up2" in views                 # up2 only its staggered subset
+    assert frame_jobs(7, cfg2, ["scrfd10g"], rects, "motion")["scrfd10g"][1].get("up2")
+    assert "up2" not in frame_jobs(7, cfg2, ["scrfd10g"], rects, "cut")["scrfd10g"][1]
 
 
 def test_enabled_detectors_follow_settings():
