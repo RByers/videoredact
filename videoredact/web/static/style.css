@@ -154,7 +154,7 @@ input[type=text]:focus, input[type=number]:focus { border-color: var(--acc); }
 .bdg { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; } .flag { font-size: 10px; padding: 0 5px; border-radius: 3px; background: #2a2f3a; color: #b4bccb; } .flag.man { background: #3a2a44; color: #e8b6ff; }
 .prio { display: inline-block; min-width: 24px; text-align: center; color: #111; font-weight: 700; font-size: 11px; border-radius: 3px; padding: 0 4px; } .prio.sm { font-size: 10px; min-width: 0; }
 .tgl { display: flex; flex-direction: column; align-items: center; font-size: 10px; color: var(--dim); cursor: pointer; gap: 2px; }
-.olist.sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.gbody.sheet { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
 .cell { position: relative; aspect-ratio: 1; border: 2px solid transparent; border-radius: 5px; overflow: hidden; cursor: pointer; background: #000; content-visibility: auto; contain-intrinsic-size: 92px; }
 .cell img { width: 100%; height: 100%; object-fit: cover; display: block; } .cell.sel { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); } .cell.off img { opacity: .35; filter: grayscale(1); }
 .cell .cl { position: absolute; left: 0; right: 0; bottom: 0; background: #000b; font-size: 10px; padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -174,3 +174,15 @@ input[type=text]:focus, input[type=number]:focus { border-color: var(--acc); }
 @media (max-width: 1000px) { .setup { grid-template-columns: 1fr; } .rside { width: 320px; } }
 
 h3.ins { text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--fg); }
+
+/* object groups, inline reason, triage sheet */
+.ogroup { margin: 4px 0 8px; } .ghead { display: flex; align-items: center; gap: 6px; padding: 2px 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; } .ghead b { cursor: pointer; text-transform: capitalize; }
+.gbody.hidden { display: none; }
+input.need { border-color: var(--bad); outline: 1px solid var(--bad); } .nsform { padding: 2px 6px 6px 36px; } .hidden { display: none !important; }
+.triage { position: fixed; inset: 0; background: #000c; z-index: 50; display: flex; align-items: center; justify-content: center; }
+.tpanel { width: min(1100px, 96vw); max-height: 92vh; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.tbar { position: sticky; top: 0; } .tgrid { overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; padding: 4px; outline: none; min-height: 120px; }
+.tcell { border: 2px solid var(--line); border-radius: 6px; padding: 4px; cursor: pointer; background: var(--bg2); } .tcell.sel { border-color: var(--acc); background: #16283b; } .tcell.foc { box-shadow: 0 0 0 2px #fff8; }
+.timg { position: relative; height: 130px; background: #000; display: flex; align-items: center; justify-content: center; border-radius: 4px; overflow: hidden; } .timg img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.timg .prio { position: absolute; left: 4px; top: 4px; } .tck { position: absolute; right: 4px; top: 2px; font-style: normal; font-size: 18px; color: var(--acc); text-shadow: 0 0 3px #000; }
+.tact { gap: 4px; margin-top: 4px; }

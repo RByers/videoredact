@@ -31,7 +31,8 @@ export async function mount(root) {
       h("h2", {}, "1. Source"),
       h("div", { class: "row" }, h("label", { for: "vol" }, "Volume"), volSel, h("button", { onclick: () => loadFiles() }, "Rescan")),
       filesBox),
-    h("section", { class: "col-settings" }, h("h2", {}, "2. Settings"), settingsBox),
+    h("section", { class: "col-settings" }, h("h2", {}, "2. Settings"), settingsBox,
+      h("p", { class: "dim small" }, "This is a NON-COMMERCIAL DEMO build. ", h("a", { href: "#/licenses", id: "lic-link" }, "Licences and notices"))),
     h("footer", { class: "predbar" },
       predBox,
       h("div", { class: "row" }, nameIn, startBtn))));
@@ -104,7 +105,7 @@ export async function mount(root) {
           h("span", {}, h("b", {}, "Skip object detection"), h("span", { class: "dim" }, " - fully manual: ingest + empty plan, then straight to review"))),
         h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !settings.motion.enabled, onchange: e => setS("motion.enabled", !e.target.checked) }),
           h("span", {}, h("b", {}, "Skip motion analysis"), h("span", { class: "dim" }, " - no follow-scene regions, no motion margin")))),
-      h("div", { class: "group" + (dis ? " off" : "") }, h("h3", {}, "Speed / quality"), ["fast", "balanced", "thorough"].map(preset)),
+      h("div", { class: "group" + (dis ? " off" : "") }, h("h3", {}, "Speed / quality"), ["fast", "balanced", "thorough"].map(preset), h("div", { id: "thorwarn" })),
       h("div", { class: "group" + (dis ? " off" : "") }, h("h3", {}, "What to redact"),
         cat.map(c => {
           const inSettings = settings.classes[c.id] !== undefined && !c.manual_only;
@@ -140,6 +141,8 @@ export async function mount(root) {
   const $buf = () => { const e = settingsBox.querySelector("#bufv"); if (e) e.textContent = Math.round(settings.margin_scale * 100) + "%"; };
 
   // ---------------------------------------------------------------- prediction
+  const MORNING_H = 8; // a batch started in the evening should be done by 08:00 the next morning
+  const morningAfter = iso => { const d = new Date(iso), m = new Date(d); m.setHours(MORNING_H, 0, 0, 0); if (m <= d) m.setDate(m.getDate() + 1); return m; };
   let seq = 0;
   const scheduleEstimate = debounce(async () => {
     const paths = [...st.selected].filter(p => !(st.probes[p] && !st.probes[p].ok));
@@ -163,11 +166,14 @@ export async function mount(root) {
     if (st.estErr) { predBox.append(h("span", { class: "err-t" }, "Estimate failed: " + st.estErr)); return; }
     if (!st.est) { predBox.append(h("span", { class: "dim" }, "Estimating...")); return; }
     const e = st.est;
+    const dl = morningAfter(e.start_at || new Date().toISOString()), late = new Date(e.finish_at) > dl;
+    const tw = settingsBox.querySelector("#thorwarn"); if (tw) { clear(tw); if (late && settings.preset === "thorough" && settings.detect.enabled) tw.append(h("div", { class: "warnbox small" }, h("b", {}, "Thorough will not finish by morning. "), `Predicted finish ${fmtClock(e.finish_at)}, after ${String(MORNING_H).padStart(2, "0")}:00. Pick Balanced or Fast, or select fewer files.`)); }
     const stages = Object.keys(e.files[0]?.stages || {}).filter(s => e.files.some(f => f.stages[s] > 0));
     const totals = Object.fromEntries(stages.map(s => [s, e.files.reduce((a, f) => a + (f.stages[s] || 0), 0)]));
     predBox.append(
       h("div", { class: "big-num" }, h("span", { class: "lab" }, "Predicted processing"), h("b", {}, fmtDur(e.total_s)), st.busy ? h("span", { class: "dim" }, " updating...") : null),
-      h("div", { class: "big-num" }, h("span", { class: "lab" }, "Expected finish"), h("b", {}, fmtClock(e.finish_at))),
+      h("div", { class: "big-num" + (late ? " late" : "") }, h("span", { class: "lab" }, "Expected finish"), h("b", {}, fmtClock(e.finish_at))),
+      late ? h("div", { class: "warnbox small latewarn" }, `Will not finish by ${String(MORNING_H).padStart(2, "0")}:00 (${fmtClock(dl.toISOString())})` + (settings.preset === "thorough" ? ": try the Balanced preset." : ": select fewer files or a faster preset.")) : "",
       h("div", { class: "dim small" }, `${n} file${n > 1 ? "s" : ""} - starts ${fmtClock(e.start_at)} - basis: ${e.basis}${e.history_factor && e.history_factor !== 1 ? ` (x${e.history_factor.toFixed(2)} from history)` : ""} - `,
         stages.map(s => `${s} ${fmtDur(totals[s])}`).join(", ")));
   }

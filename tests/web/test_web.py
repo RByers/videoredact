@@ -12,3 +12,16 @@ HERE = Path(__file__).resolve().parent
 def test_materialize_golden_vectors_in_node():
     r = subprocess.run(["node", "--test", str(HERE / "materialize.test.mjs")], capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_triage_ops_in_node():
+    r = subprocess.run(["node", "--test", str(HERE / "triage.test.mjs")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_static_has_triage_and_inline_reason():
+    static = HERE.parent.parent / "videoredact" / "web" / "static"
+    assert (static / "triage.js").exists()
+    assert "prompt(" not in (static / "panels.js").read_text()
+    assert "X-Can-Undo" in (static / "review.js").read_text()

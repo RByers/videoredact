@@ -5,6 +5,7 @@ import { h, clear, toast, fmtDur, fmtClock, debounce } from "./util.js";
 import { S, on, emit, col, riskOf, visibleObjects, selected, primary, objById, keyAt, PRIO_RANK } from "./state.js";
 import { materialise, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
+import { openTriage } from "./triage.js";
 
 const PCOL = { P0: "#ff4d4d", P1: "#ffb020", P2: "#4da3ff", P3: "#8a93a6" };
 
@@ -124,27 +125,38 @@ export async function redactItemBox() {
 export async function loadVerify() {
   try { const r = await api.verify(S.jid); S.verify = r.data; S.verifyCurrent = r.headers.get("X-Verify-Current") === "1"; } catch (e) { S.verify = null; }
   try { S.items = (await api.review(S.jid)).items; } catch (e) { /* keep */ }
+  if (S.verifyCurrent) S.needsRerender = false;
   emit("items"); emit("job");
 }
 
 function itemsPane() {
   const el = h("div", { class: "pane" });
+  let nsFor = null; // item id whose inline "not sensitive" reason control is open
   const render = () => {
     clear(el);
     const open = S.items.filter(i => !i.resolution);
     el.append(h("div", { class: "row phead" }, h("b", { class: "grow" }, `${open.length} open / ${S.items.length} review items`),
+      h("button", { class: "primary", title: "Thumbnail grid of every open item: decide many at once (G)", disabled: !open.length, onclick: () => openTriage() }, "Triage sheet"),
       h("button", { onclick: () => stepItem(-1), title: "K" }, "Prev"), h("button", { onclick: () => stepItem(1), title: "J" }, "Next")));
+    if (S.needsRerender) el.append(h("div", { class: "warnbox small" }, "Redactions were added since the last verify. ",
+      h("button", { onclick: async () => { try { await api.run(S.jid, ["render", "verify"], false); S.needsRerender = false; toast("Queued: render + verify", "ok", 2000); S.showTab("output"); } catch (e) { toast(e.detail || e.message, "err", 6000); } } }, "Render + verify again")));
     if (!S.items.length) el.append(h("p", { class: "dim" }, "No review items. Use the possible-face layer (L) to hunt for misses."));
     S.items.forEach((it, i) => {
       const cur = S.itemIdx === i;
       const r = h("div", { class: "item" + (cur ? " cur" : "") + (it.resolution ? " res" : "") + (it.visited ? " vis" : ""), dataset: { id: it.id }, onclick: () => gotoItem(i) },
         h("span", { class: "prio", style: { background: PCOL[it.prio] } }, it.prio),
         h("div", { class: "grow" }, h("b", {}, it.kind.replace(/_/g, " ")), h("span", { class: "dim" }, `  frames ${it.n0}-${it.n1}${it.obj ? "  " + it.obj : ""}`), it.note ? h("div", { class: "dim small" }, it.note) : null),
-        it.resolution ? h("span", { class: "badge ok" }, it.resolution.replace("_", " ")) : h("span", { class: "acts" },
+        it.resolution ? h("span", { class: "badge ok", title: it.reason || "" }, it.resolution.replace("_", " ")) : h("span", { class: "acts" },
           it.box ? h("button", { title: "Redact this box and track it (R)", onclick: e => { e.stopPropagation(); S.itemIdx = i; redactItemBox(); } }, "Redact") : null,
           h("button", { title: "Enter", onclick: e => { e.stopPropagation(); S.itemIdx = i; acceptItem(); } }, "Accept"),
-          h("button", { title: "Not sensitive (needs a reason)", onclick: e => { e.stopPropagation(); const why = prompt("Why is this not sensitive? (recorded in the audit log)"); if (why) { resolveItem(it, "not_sensitive", why); } } }, "Not sensitive")));
+          h("button", { class: "ns", title: "Not sensitive (needs a reason)", onclick: e => { e.stopPropagation(); nsFor = nsFor === it.id ? null : it.id; render(); const inp = el.querySelector(".nsform input"); if (inp) inp.focus(); } }, "Not sensitive")));
       el.append(r);
+      if (nsFor === it.id && !it.resolution) {
+        const inp = h("input", { type: "text", class: "grow", placeholder: "Why is this not sensitive? (audit log)", "aria-label": "Reason" });
+        const ok = () => { const why = inp.value.trim(); if (!why) { inp.classList.add("need"); inp.focus(); return; } nsFor = null; resolveItem(it, "not_sensitive", why); };
+        inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Enter") ok(); else if (e.key === "Escape") { nsFor = null; render(); } });
+        el.append(h("div", { class: "row nsform" }, inp, h("button", { class: "primary", onclick: ok }, "Confirm"), h("button", { onclick: () => { nsFor = null; render(); } }, "Cancel")));
+      }
     });
   };
   return { el, render };
@@ -154,6 +166,7 @@ function itemsPane() {
 function objectsPane() {
   const el = h("div", { class: "pane" });
   let sheet = false;
+  const collapsed = { low: true };
   const search = h("input", { type: "search", placeholder: "filter id / label", class: "grow", oninput: debounce(e => { S.filter.text = e.target.value; render(); }, 120) });
   const clsSel = h("select", { onchange: e => { S.filter.cls = e.target.value; render(); } }, ["all", "face", "head", "plate", "text", "region"].map(c => h("option", { value: c }, c === "all" ? "all classes" : c)));
   const stSel = h("select", { onchange: e => { S.filter.state = e.target.value; render(); } }, [["all", "on + off"], ["on", "redacted"], ["off", "not redacted"]].map(([v, l]) => h("option", { value: v }, l)));
@@ -170,10 +183,27 @@ function objectsPane() {
       h("span", { class: "grow" }),
       h("button", { title: "Switch redaction ON for every shown object", onclick: () => objs.length && E.setEnabled(objs.map(o => o.id), true) }, "All shown: redact"),
       h("button", { title: "Switch redaction OFF for every shown object (e.g. false positives of a class)", onclick: () => objs.length && confirmBulk(objs) }, "All shown: don't redact"),
-      ...(selN > 1 ? [h("button", { onclick: () => E.setEnabled([...S.sel], true) }, "Selected: redact"), h("button", { onclick: () => E.setEnabled([...S.sel], false) }, "Selected: don't")] : []),
+      ...(selN > 0 ? [h("button", { class: "selbulk", onclick: () => E.setEnabled([...S.sel], true) }, `Selected (${selN}): redact`), h("button", { class: "selbulk", onclick: () => E.setEnabled([...S.sel], false) }, `Selected (${selN}): don't`)] : []),
       h("button", { class: "tog" + (sheet ? " on" : ""), title: "Thumbnail sheet: click to multi-select, then bulk-set", onclick: () => { sheet = !sheet; render(); } }, "Sheet"));
-    clear(list); list.classList.toggle("sheet", sheet);
-    for (const o of objs) list.append(sheet ? sheetCell(o) : listRow(o));
+    clear(list);
+    const isLow = o => o.enabled && riskOf(o) >= 400;
+    const low = objs.filter(isLow), rest = objs.filter(o => !isLow(o));
+    const CLS = ["face", "head", "plate", "text", "region"];
+    const byCls = arr => CLS.map(c => [c, arr.filter(o => o.cls === c)]).filter(([, a]) => a.length);
+    const group = (key, title, arr, extra) => {
+      const open = !collapsed[key] || !!S.filter.text.trim();
+      const body = h("div", { class: "gbody" + (sheet ? " sheet" : "") + (open ? "" : " hidden") });
+      if (open) for (const o of arr) body.append(sheet ? sheetCell(o) : listRow(o));
+      const allSel = arr.length && arr.every(o => S.sel.has(o.id));
+      return h("div", { class: "ogroup", dataset: { group: key } },
+        h("div", { class: "ghead" },
+          h("button", { class: "mini fold", "aria-expanded": open ? "true" : "false", title: "Collapse / expand", onclick: () => { collapsed[key] = open; render(); } }, open ? "\u25BE" : "\u25B8"),
+          h("b", { class: "grow", onclick: () => { collapsed[key] = open; render(); } }, `${title} (${arr.length})`), extra ? h("span", { class: "dim small" }, extra) : null,
+          h("button", { class: "mini", title: "Select every object in this group, then bulk-set below", onclick: () => { S.sel = new Set(allSel ? [] : arr.map(o => o.id)); S.primary = allSel ? null : arr[0].id; emit("sel"); render(); } }, allSel ? "deselect" : "select")),
+        body);
+    };
+    for (const [c, arr] of byCls(rest)) list.append(group("c:" + c, c, arr));
+    if (low.length) list.append(group("low", "Low-risk / already redacted", low, byCls(low).map(([c, a]) => `${c} ${a.length}`).join(", ")));
     if (!objs.length) list.append(h("p", { class: "dim" }, "No objects match."));
   }
   function confirmBulk(objs) {
@@ -354,7 +384,7 @@ function outputPane() {
       h("td", {}, h("span", { class: "badge v-" + c.status }, c.status)), h("td", {}, h("b", {}, c.id)), h("td", { class: "dim" }, c.detail,
         c.frames && c.frames.length ? h("div", {}, "frames: ", c.frames.slice(0, 12).map(n => h("a", { href: "#", class: "flink", onclick: e => { e.preventDefault(); S.video.pause(); S.seekFrame(n); } }, n + " ")), c.frames.length > 12 ? "..." : "") : null))))));
     if (v.residuals && v.residuals.length) {
-      box.append(h("div", { class: "row" }, h("b", {}, `${v.residuals.length} residual detection(s) in the redacted output`)));
+      box.append(h("div", { class: "row" }, h("b", { class: "grow" }, `${v.residuals.length} residual detection(s) in the redacted output`), h("button", { class: "primary", onclick: () => openTriage() }, "Triage sheet")));
       v.residuals.forEach(r => box.append(h("div", { class: "res" },
         h("a", { href: "#", class: "flink", onclick: e => { e.preventDefault(); if (S.rendered) S.watchRender(false).then(() => S.flash(r.n, r.box)); else S.flash(r.n, r.box); } }, `frame ${r.n}`),
         h("span", { class: "dim" }, `  score ${r.score.toFixed(2)}, covered ${(r.covered * 100).toFixed(0)}%`), h("span", { class: "grow" }),

@@ -6,6 +6,7 @@ import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, c
 import { motionContext, cellGrid, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
 import { buildTimeline } from "./timeline.js";
+import { openTriage } from "./triage.js";
 import { buildSide, gotoItem, stepItem, acceptItem, ensureCandidates, jumpCandidate, loadVerify, redactItemBox } from "./panels.js";
 
 const dpr = () => window.devicePixelRatio || 1;
@@ -22,11 +23,13 @@ export async function mount(root, { args }) {
   }
   const ix = S.index;
   S.F = ix.proxy.fps[0] / ix.proxy.fps[1]; S.N = ix.n_frames; S.W = ix.width; S.H = ix.height;
-  const [plan, items, motion, ver] = await Promise.all([api.plan(jid), api.review(jid).catch(() => ({ items: [] })),
+  const [planR, items, motion, ver] = await Promise.all([api.planH(jid), api.review(jid).catch(() => ({ items: [] })),
     api.motion(jid).catch(() => null), api.verify(jid).catch(() => null)]);
   S.items = items.items;
   S.motion = motion; S.ctx = motionContext(motion); S.hasMotion = !!(S.ctx && S.ctx.hasScene);
   if (ver) { S.verify = ver.data; S.verifyCurrent = ver.headers.get("X-Verify-Current") === "1"; }
+  const plan = planR.data;
+  S.canUndo = planR.headers.get("X-Can-Undo") === "1"; S.canRedo = planR.headers.get("X-Can-Redo") === "1";
   setPlan(plan);
   S.brushFollow = "none";
   root.classList.add("fullscreen");
@@ -54,7 +57,8 @@ export async function mount(root, { args }) {
   top.append(h("a", { href: "#/queue", class: "btn" }, "< Queue"), h("b", { class: "jt" }, S.job.label), statusEl, revEl, busyEl, h("span", { class: "grow" }),
     bUndo, bRedo, h("button", { onclick: () => helpToggle(), title: "Keyboard shortcuts (?)" }, "?"));
   const updTop = () => { revEl.textContent = `plan rev ${S.rev}`; statusEl.textContent = S.job.status; statusEl.className = "badge s-" + S.job.status; busyEl.textContent = S.busy ? "saving..." : ""; };
-  on("plan", updTop); on("busy", updTop); on("job", updTop); updTop();
+  const updHist = () => { bUndo.disabled = !S.canUndo || S.busy > 0; bRedo.disabled = !S.canRedo || S.busy > 0; };
+  on("plan", () => { updTop(); updHist(); }); on("busy", () => { updTop(); updHist(); }); on("job", updTop); on("edited", updHist); updTop(); updHist();
 
   const frameIn = h("input", { type: "number", min: 0, max: S.N - 1, value: 0, class: "num frm", title: "Jump to frame", onchange: e => seekFrame(+e.target.value) });
   const tcEl = h("span", { class: "tc dim" });
@@ -329,7 +333,7 @@ export async function mount(root, { args }) {
       ["R", "redact the uncovered possible face / item box here (tracks it)"], ["B", "region brush: draw a box"], ["T", "track the selected object from this frame (follow object)"],
       ["I", "add keyframe at this frame (current box)"], ["X", "delete keyframe at this frame"], ["[ / ]", "span start / end = this frame"],
       [", / .", "previous / next keyframe or span end"], ["Tab / Shift+Tab", "next / previous object"], ["P", "preview (approx) on / off"], ["E", "exact preview on / off"],
-      ["L", "possible-face layer"], ["M / Shift+M", "next / previous uncovered possible face"], ["Z / Shift+Z", "undo / redo"], ["Backspace", "delete selected manual region"],
+      ["L", "possible-face layer"], ["M / Shift+M", "next / previous uncovered possible face"], ["Z / Shift+Z", "undo / redo"], ["G", "triage sheet (grid of open review items / residuals)"], ["Backspace", "delete selected manual region"],
       ["Esc", "cancel tool / clear selection"], ["?", "this help"]].map(([k, d]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, d)))),
     h("button", { onclick: () => helpToggle() }, "Close")));
   root.append(help);
@@ -364,6 +368,7 @@ export async function mount(root, { args }) {
     else if (k === "p" || k === "P") setMode(S.mode === "preview" ? "outline" : "preview");
     else if (k === "e" || k === "E") setMode(S.mode === "exact" ? "outline" : "exact");
     else if (k === "l" || k === "L") S.setCandLayer(!S.layers.cand);
+    else if (k === "g" || k === "G") openTriage();
     else if (k === "m" || k === "M") jumpCandidate(e.shiftKey ? -1 : 1);
     else if (k === "Backspace" || k === "Delete") { const ms = selected().filter(x => x.origin !== "detector"); if (ms.length) ms.forEach(x => E.deleteObject(x.id)); else toast("Only manual regions can be deleted; press D to switch a detected object off", "info"); }
     else if (k === "?") helpToggle();

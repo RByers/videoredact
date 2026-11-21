@@ -44,6 +44,7 @@ export const api = {
   index: id => get(`/api/jobs/${id}/index`),
   motion: id => get(`/api/jobs/${id}/motion`),
   plan: id => get(`/api/jobs/${id}/plan`),
+  planH: id => get(`/api/jobs/${id}/plan`, { headers: true }), // -> {data, headers} (X-Can-Undo / X-Can-Redo)
   ops: (id, base_rev, ops, actor_note = "") => post(`/api/jobs/${id}/plan/ops`, { base_rev, ops, actor_note }),
   undo: (id, base_rev) => post(`/api/jobs/${id}/plan/undo`, { base_rev }),
   redo: (id, base_rev) => post(`/api/jobs/${id}/plan/redo`, { base_rev }),
