@@ -193,7 +193,9 @@ export async function mount(root) {
   }
 
   renderSettings(); renderPred();
+  const samplesVol = vols.find(v => v.name === "Sample videos");
   if (saved && saved.vol && [...volSel.options].some(o => o.value === saved.vol)) volSel.value = saved.vol;
+  else if (samplesVol) volSel.value = samplesVol.path;   // demo default: the bundled sample clips
   loadFiles();
   return () => { alive = false; scheduleEstimate.cancel(); };
 }

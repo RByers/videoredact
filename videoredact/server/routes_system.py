@@ -69,6 +69,13 @@ def volumes(ctx: Ctx = Depends(get_ctx)):
         if v:
             v.removable = True           # anything mounted under /Volumes (the boot disk symlink is skipped)
             out.append(v)
+    if ctx.samples_dir:
+        sv = _volume(ctx.samples_dir)
+        if sv:
+            sv.name = "Sample videos"
+            sv.removable = False
+            sv.writable = False          # a source only; never offered as an export destination
+            out.append(sv)
     w = _volume(ctx.work)
     if w:
         w.name = "Work disk"

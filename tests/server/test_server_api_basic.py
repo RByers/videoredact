@@ -167,7 +167,9 @@ def test_volumes_and_files(work):
     (vroot / "STICK" / "deep" / "a" / "b" / "c" / "far.mp4").write_bytes(b"x")
     (vroot / "Macintosh HD").symlink_to("/")
     vols = c.get("/api/volumes").json()
-    assert [v["name"] for v in vols] == ["STICK", "Work disk"]
+    assert [v["name"] for v in vols if v["name"] != "Sample videos"] == ["STICK", "Work disk"]
+    sample = [v for v in vols if v["name"] == "Sample videos"]
+    assert all(not v["writable"] and not v["removable"] for v in sample)
     assert vols[0]["path"] == str(vroot / "STICK") and vols[0]["writable"] and vols[0]["free_bytes"] > 0
     assert vols[-1]["path"] == str(work)
     ents = c.get("/api/files", params={"root": vols[0]["path"], "depth": 3}).json()
