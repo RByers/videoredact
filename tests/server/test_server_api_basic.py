@@ -184,6 +184,27 @@ def test_volumes_and_files(work):
     assert c.get("/api/files", params={"root": str(vroot / "STICK"), "depth": 0}).status_code == 422
 
 
+def test_source_preview_stream(work):
+    c = make_client(work)
+    d = work / "volumes" / "STICK"
+    d.mkdir(parents=True)
+    body = bytes(range(256)) * 40
+    (d / "clip.mp4").write_bytes(body)
+    (d / "clip.MOV").write_bytes(b"m" * 10)
+    (d / "notes.txt").write_text("hi")
+    r = c.get("/api/source", params={"path": str(d / "clip.mp4")})
+    assert r.status_code == 200 and r.content == body and r.headers["content-type"] == "video/mp4"
+    r = c.get("/api/source", params={"path": str(d / "clip.mp4")}, headers={"Range": "bytes=100-199"})
+    assert r.status_code == 206 and r.content == body[100:200]                  # seeking in the <video> element
+    assert c.get("/api/source", params={"path": str(d / "clip.MOV")}).headers["content-type"] == "video/quicktime"
+    assert c.get("/api/source", params={"path": str(d / "notes.txt")}).json()["error"] == "not_a_video"
+    assert c.get("/api/source", params={"path": str(d)}).status_code == 400
+    assert c.get("/api/source", params={"path": str(d / "nope.mp4")}).status_code == 404
+    for bad in ("/etc/passwd", str(d / ".." / ".." / ".." / "etc" / "hosts"), "relative.mp4"):
+        assert c.get("/api/source", params={"path": bad}).status_code in (400, 403), bad
+    assert make_client(work, cookies=False).get("/api/source", params={"path": str(d / "clip.mp4")}).status_code == 403
+
+
 def test_probe(fx_work, work):
     c = make_client(work)
     clip = fx_work / "stick" / "fixture_clip.mp4"

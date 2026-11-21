@@ -267,6 +267,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `GET /api/hygiene` | | `export.hygiene_audit(W)` = `{"checks": [{id, status: pass/warn/fail, detail}]}` (integration) |
 | `GET /api/volumes` | | `[Volume]` mounted under `/Volumes` (+ free space of W as `{path: W}` entry last) |
 | `GET /api/files?root=<abs>&depth=3` | | `[FileEntry]` (root must be under `/Volumes` or `$HOME`; skips hidden and `._*`) |
+| `GET /api/source?path=<abs>` | | the source video bytes (Range-capable), for the setup-screen preview; video extensions under the allowed roots only |
 | `POST /api/probe` | `ProbeRequest` | `[FileProbe]` |
 | `POST /api/estimate` | `EstimateRequest` | `Estimate` (default `start_at` = now + remaining queue ETA) |
 | `GET /api/calibration` · `POST /api/calibration/run` | | `Calibration` · 202 `{started: true}` (409 if the worker is busy; progress via SSE `bench`) |

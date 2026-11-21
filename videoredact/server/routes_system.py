@@ -8,8 +8,10 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+import mimetypes
+
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from .. import __version__
 from ..common import eta, licenses, presets
@@ -120,6 +122,18 @@ def files(root: str, depth: int = Query(3, ge=1, le=8), ctx: Ctx = Depends(get_c
                                      mtime=st.st_mtime, video=Path(e.name).suffix.lower() in VIDEO_EXTS))
     walk(base, 1)
     return [dump(f) for f in out]
+
+
+@router.get("/api/source")
+def source(path: str, ctx: Ctx = Depends(get_ctx)):
+    """Stream a source video (Range-capable) so the batch setup screen can preview a file before it is a job.
+    Read-only, video extensions only, same allowed roots as /api/files."""
+    real = ctx.safe_path(path, must_exist=True)
+    if not real.is_file() or real.suffix.lower() not in VIDEO_EXTS:
+        raise ApiError(400, "not_a_video", path)
+    mt = {".mov": "video/quicktime", ".mkv": "video/x-matroska", ".mts": "video/mp2t", ".m2ts": "video/mp2t",
+          ".ts": "video/mp2t"}.get(real.suffix.lower()) or mimetypes.guess_type(real.name)[0] or "application/octet-stream"
+    return FileResponse(real, media_type=mt)       # Range / 206 / 416 handled by Starlette
 
 
 @router.post("/api/probe")

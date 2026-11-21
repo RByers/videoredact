@@ -1,4 +1,4 @@
-// Batch setup: source volume + files with probe info, settings, live time / finish-time prediction, start batch.
+// Batch setup: source volume + files with probe info, inline preview player, settings, live time / finish-time prediction, start batch.
 import { api } from "./api.js";
 import { h, clear, debounce, fmtDur, fmtClock, fmtBytes, toast } from "./util.js";
 
@@ -17,10 +17,30 @@ export async function mount(root) {
   const hygBad = hyg && Array.isArray(hyg.checks) ? hyg.checks.filter(c => c.status !== "pass") : [];
   for (const k of ["face", "plate", "text"]) settings.classes[k] = { ...(pre.defaults.classes[k] || { enabled: false }), ...(settings.classes[k] || {}) };
 
-  const st = { vol: null, files: [], probes: {}, selected: new Set(), est: null, estErr: null, busy: false };
+  const st = { vol: null, files: [], probes: {}, selected: new Set(), preview: null, est: null, estErr: null, busy: false };
   let alive = true;
   const volSel = h("select", { id: "vol" }, vols.map(v => h("option", { value: v.path }, `${v.name}  ${v.path}  (${fmtBytes(v.free_bytes)} free)${v.removable ? "" : " - not a drive"}`)));
   const filesBox = h("div", { class: "files" });
+  // preview player: built once so re-rendering the file list never interrupts playback
+  const pvVideo = h("video", { controls: true, preload: "metadata", playsinline: true });
+  const pvMsg = h("div", { class: "pv-msg hidden" });
+  const pvName = h("span", { class: "grow fname" });
+  const pvInc = h("input", { type: "checkbox", onchange: e => toggle(st.preview, e.target.checked) });
+  const pvPrev = h("button", { title: "Previous file", onclick: () => step(-1) }, "\u25C0 Prev");
+  const pvNext = h("button", { title: "Next file", onclick: () => step(1) }, "Next \u25B6");
+  const previewBox = h("div", { class: "preview hidden" },
+    h("div", { class: "pv-stage" }, pvVideo, pvMsg),
+    h("div", { class: "row pv-bar" }, pvName,
+      h("label", { class: "chk pv-inc" }, pvInc, "Include"),
+      pvPrev, pvNext, h("button", { title: "Close preview", onclick: () => openPreview(null) }, "\u2715")));
+  const pvCantPlay = () => {
+    if (!pvVideo.getAttribute("src")) return;
+    pvMsg.textContent = "This browser cannot play this file's video (codec or container not supported). It can still be processed.";
+    pvMsg.classList.remove("hidden");
+  };
+  pvVideo.addEventListener("error", pvCantPlay);
+  // some codecs (e.g. Theora) "load" fine but decode no picture: no error event, just a 0x0 video
+  pvVideo.addEventListener("loadedmetadata", () => { if (!pvVideo.videoWidth) pvCantPlay(); });
   const settingsBox = h("div", { class: "settings" });
   const predBox = h("div", { class: "pred" });
   const startBtn = h("button", { class: "primary big", onclick: start }, "Start batch");
@@ -30,6 +50,7 @@ export async function mount(root) {
     h("section", { class: "col-files" },
       h("h2", {}, "1. Source"),
       h("div", { class: "row" }, h("label", { for: "vol" }, "Volume"), volSel, h("button", { onclick: () => loadFiles() }, "Rescan")),
+      previewBox,
       filesBox),
     h("section", { class: "col-settings" }, h("h2", {}, "2. Settings"), settingsBox,
       h("p", { class: "dim small" }, "This is a NON-COMMERCIAL DEMO build. ", h("a", { href: "#/licenses", id: "lic-link" }, "Licences and notices"))),
@@ -45,6 +66,7 @@ export async function mount(root) {
     const prevSel = saved && saved.vol === st.vol ? new Set(saved.selected || []) : new Set();
     st.selected = new Set(st.files.map(f => f.path).filter(p => prevSel.has(p)));
     st.probes = {};
+    if (st.preview && !st.files.some(f => f.path === st.preview)) openPreview(null);
     renderFiles();
     if (st.files.length) {
       try { for (const p of await api.probe(st.files.map(f => f.path))) st.probes[p.path] = p; } catch (e) { toast("Probe failed: " + e.message, "err"); }
@@ -60,15 +82,18 @@ export async function mount(root) {
     const estOf = {};
     if (st.est) for (const f of st.est.files) estOf[f.path] = f;
     filesBox.append(h("div", { class: "frow head" },
-      h("input", { type: "checkbox", checked: all, title: "Select all", onchange: e => { st.selected = e.target.checked ? new Set(okFiles.map(f => f.path)) : new Set(); renderFiles(); scheduleEstimate(); } }),
+      h("input", { type: "checkbox", checked: all, title: "Select all", onchange: e => { st.selected = e.target.checked ? new Set(okFiles.map(f => f.path)) : new Set(); renderFiles(); renderPreview(); scheduleEstimate(); } }),
+      h("span", { class: "c-play" }),
       h("span", { class: "grow" }, `${st.files.length} video files, ${st.selected.size} selected`),
       h("span", { class: "c-dur" }, "Duration"), h("span", { class: "c-res" }, "Resolution"), h("span", { class: "c-size" }, "Size"), h("span", { class: "c-est" }, "Processing")));
     for (const f of st.files) {
       const p = st.probes[f.path];
       const bad = p && !p.ok;
       const e = estOf[f.path];
-      filesBox.append(h("label", { class: "frow" + (bad ? " bad" : "") + (st.selected.has(f.path) ? " sel" : "") },
-        h("input", { type: "checkbox", checked: st.selected.has(f.path), disabled: bad, onchange: ev => { ev.target.checked ? st.selected.add(f.path) : st.selected.delete(f.path); renderFiles(); scheduleEstimate(); } }),
+      filesBox.append(h("label", { class: "frow" + (bad ? " bad" : "") + (st.selected.has(f.path) ? " sel" : "") + (st.preview === f.path ? " cur" : "") },
+        h("input", { type: "checkbox", checked: st.selected.has(f.path), disabled: bad, onchange: ev => toggle(f.path, ev.target.checked) }),
+        h("button", { class: "mini c-play" + (st.preview === f.path ? " on" : ""), title: "Preview this video", "aria-label": `Preview ${f.rel}`, disabled: bad,
+          onclick: ev => { ev.preventDefault(); openPreview(st.preview === f.path ? null : f.path); } }, "\u25B6"),
         h("span", { class: "grow fname", title: f.path }, f.rel),
         bad ? h("span", { class: "err-t", title: p.error }, "unreadable: " + (p.error || "")) : [
           h("span", { class: "c-dur" }, p ? fmtDur(p.duration_s) : "..."),
@@ -76,6 +101,37 @@ export async function mount(root) {
           h("span", { class: "c-size" }, fmtBytes(f.size)),
           h("span", { class: "c-est" }, e && st.selected.has(f.path) ? fmtDur(e.total_s) : "")]));
     }
+  }
+  function toggle(path, on) {
+    if (!path || (st.probes[path] && !st.probes[path].ok)) return;
+    on ? st.selected.add(path) : st.selected.delete(path);
+    renderFiles(); renderPreview(); scheduleEstimate();
+  }
+  function openPreview(path) {
+    if (path === st.preview) return;
+    st.preview = path;
+    pvMsg.classList.add("hidden");
+    if (path) { pvVideo.src = api.sourceUrl(path); pvVideo.play().catch(() => { /* autoplay refused: controls remain */ }); }
+    else { pvVideo.pause(); pvVideo.removeAttribute("src"); pvVideo.load(); }
+    renderPreview(); renderFiles();
+    if (path) filesBox.querySelector(".frow.cur")?.scrollIntoView({ block: "nearest" });
+  }
+  function step(d) {
+    const ok = st.files.filter(f => !(st.probes[f.path] && !st.probes[f.path].ok));
+    const i = ok.findIndex(f => f.path === st.preview);
+    const n = ok[i + d];
+    if (n) openPreview(n.path);
+  }
+  function renderPreview() {
+    previewBox.classList.toggle("hidden", !st.preview);
+    if (!st.preview) return;
+    const f = st.files.find(x => x.path === st.preview);
+    pvName.textContent = f ? f.rel : baseName(st.preview);
+    pvName.title = st.preview;
+    pvInc.checked = st.selected.has(st.preview);
+    const ok = st.files.filter(x => !(st.probes[x.path] && !st.probes[x.path].ok));
+    const i = ok.findIndex(x => x.path === st.preview);
+    pvPrev.disabled = i <= 0; pvNext.disabled = i < 0 || i >= ok.length - 1;
   }
   volSel.addEventListener("change", () => loadFiles());
 
@@ -197,5 +253,5 @@ export async function mount(root) {
   if (saved && saved.vol && [...volSel.options].some(o => o.value === saved.vol)) volSel.value = saved.vol;
   else if (samplesVol) volSel.value = samplesVol.path;   // demo default: the bundled sample clips
   loadFiles();
-  return () => { alive = false; scheduleEstimate.cancel(); };
+  return () => { alive = false; scheduleEstimate.cancel(); pvVideo.pause(); pvVideo.removeAttribute("src"); pvVideo.load(); };
 }

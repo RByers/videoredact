@@ -67,6 +67,13 @@ input[type=text]:focus, input[type=number]:focus { border-color: var(--acc); }
 .files { border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); max-height: calc(100vh - 230px); overflow: auto; }
 .frow { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer; }
 .frow:hover { background: #20242c; } .frow.sel { background: #172636; } .frow.head { position: sticky; top: 0; background: var(--bg3); color: var(--dim); font-size: 11px; cursor: default; z-index: 1; }
+.frow.cur { box-shadow: inset 3px 0 0 var(--acc); } .c-play { width: 26px; flex: none; } .frow button.c-play.on { background: #1d5fa8; border-color: #2f7bd0; color: #fff; }
+.preview { border: 1px solid var(--line); border-radius: 6px; background: var(--bg2); margin: 0 0 10px; overflow: hidden; }
+.pv-stage { position: relative; background: #000; }
+.pv-stage video { display: block; width: 100%; max-height: 38vh; background: #000; }
+.pv-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; color: var(--warn); background: rgba(0,0,0,.75); }
+.pv-bar { padding: 6px 10px; margin: 0; gap: 8px; } .pv-inc { margin: 0; white-space: nowrap; }
+.preview:not(.hidden) + .files { max-height: calc(62vh - 230px); min-height: 160px; }
 .frow.bad { opacity: .6; } .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-dur { width: 90px; text-align: right; } .c-res { width: 120px; text-align: right; } .c-size { width: 70px; text-align: right; } .c-est { width: 90px; text-align: right; font-weight: 600; color: var(--acc); }
 .group { background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: 9px 12px; margin: 0 0 10px; } .group.off { opacity: .45; pointer-events: none; }

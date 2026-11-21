@@ -27,6 +27,7 @@ export const api = {
   hygiene: () => get("/api/hygiene"),
   volumes: () => get("/api/volumes"),
   files: (root, depth = 3) => get("/api/files" + qs({ root, depth })),
+  sourceUrl: path => "/api/source" + qs({ path }),
   probe: paths => post("/api/probe", { paths }),
   estimate: (paths, settings, start_at) => post("/api/estimate", { paths, settings, ...(start_at ? { start_at } : {}) }),
   calibration: () => get("/api/calibration"),
