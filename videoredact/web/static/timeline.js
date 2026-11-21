@@ -1,6 +1,6 @@
 // Timeline: ruler (cuts, review items, possible-face strip, playhead), one row per object (draggable span ends,
 // keyframe markers, review-item markers), zoomable, windowed rows (long videos can have thousands of objects).
-import { h, clear, clamp, debounce } from "./util.js";
+import { h, clear, clamp, debounce, contextMenu } from "./util.js";
 import { S, on, emit, col, visibleObjects, itemsFor } from "./state.js";
 import { spanOf } from "./materialize.js";
 import * as E from "./edits.js";
@@ -29,7 +29,7 @@ export function buildTimeline(root) {
     h("span", { class: "legend dim" }, h("i", { class: "lg key" }), "keyframe ", h("i", { class: "lg cut" }), "shot cut ", h("i", { class: "lg it" }), "review item ", h("i", { class: "lg cd" }), "uncovered possible face"));
 
   const pct = n => (n - tl.v0) / (tl.v1 - tl.v0) * 100;
-  const frameAtX = (x, el) => { const r = el.getBoundingClientRect(); return clamp(Math.round(tl.v0 + (x - r.left) / r.width * (tl.v1 - tl.v0)), 0, S.N - 1); };
+  const frameAt = (x, el) => { const r = el.getBoundingClientRect(); return clamp(Math.round(tl.v0 + (x - r.left) / r.width * (tl.v1 - tl.v0)), 0, S.N - 1); };
   function zoom(f, center = (S.frame)) {
     const span = (tl.v1 - tl.v0) * f, mid = center;
     const min = Math.min(S.N - 1, 20);
@@ -48,14 +48,14 @@ export function buildTimeline(root) {
   }, { passive: false });
 
   // ------------------------------------------------------------------ scrubbing
-  function scrub(ev, el) {
-    const r0 = el.getBoundingClientRect(); // rows may be rebuilt (selection): keep the geometry
+  function scrub(ev, el, r0 = el.getBoundingClientRect()) { // rows may be rebuilt (selection): keep the geometry
+    ev.preventDefault(); // no text selection while dragging
     const fx = x => clamp(Math.round(tl.v0 + (x - r0.left) / r0.width * (tl.v1 - tl.v0)), 0, S.N - 1);
     S.video.pause(); S.seekFrame(fx(ev.clientX));
     const mv = e => S.seekFrame(fx(e.clientX)), up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   }
-  ruler.addEventListener("pointerdown", e => { if (!e.target.dataset.n) scrub(e, ruler); else S.seekFrame(+e.target.dataset.n); });
+  ruler.addEventListener("pointerdown", e => { if (e.button !== 0) return; if (!e.target.dataset.n || e.target.classList.contains("rt")) scrub(e, ruler); else { e.preventDefault(); S.seekFrame(+e.target.dataset.n); } });
 
   // ------------------------------------------------------------------ rows
   let list = [];
@@ -103,9 +103,29 @@ export function buildTimeline(root) {
       row.querySelector(".nm").addEventListener("click", ev => { E.select(o.id, { toggle: ev.metaKey || ev.ctrlKey, range: ev.shiftKey && S.primary ? rangeIds(o.id) : null }); const sp = spanOf(o); if (S.frame < sp[0] || S.frame > sp[1]) S.seekFrame(sp[0]); });
       row.querySelector(".nm").addEventListener("dblclick", () => E.setEnabled([o.id], !o.enabled));
       track.addEventListener("pointerdown", e => {
+        if (e.button !== 0) return; // right button: context menu
         if (e.target.classList.contains("hd")) return spanDown(e, o, e.target.classList.contains("r") ? 1 : 0, track);
-        if (e.target.dataset.n) { E.select(o.id); S.seekFrame(+e.target.dataset.n); return; }
-        E.select(o.id); scrub(e, track);
+        if (e.target.dataset.n) { e.preventDefault(); E.select(o.id); S.seekFrame(+e.target.dataset.n); return; }
+        // measure BEFORE select(): selecting re-renders the rows, which detaches this track (zero-width rect -> jump to end)
+        const r0 = track.getBoundingClientRect();
+        E.select(o.id); scrub(e, track, r0);
+      });
+      track.addEventListener("contextmenu", e => {
+        const kn = e.target.classList.contains("kt") ? +e.target.dataset.n : null;
+        if (kn !== null) {
+          const last = o.keys.length <= 1;
+          return contextMenu(e, [
+            [`Go to keyframe ${kn}`, () => { E.select(o.id); S.seekFrame(kn); }],
+            ["Delete keyframe", () => E.delKey(o.id, kn), { danger: true, disabled: last, title: last ? "The only keyframe: delete the object instead" : "" }],
+          ]);
+        }
+        const n = frameAt(e.clientX, track), inSpan = n >= a && n <= b, manual = o.origin !== "detector";
+        contextMenu(e, [
+          [`Add keyframe at ${n}`, () => { E.select(o.id); S.seekFrame(n); E.addKeyHere(o, n); }, { disabled: !inSpan }],
+          ["Edit...", () => { E.select(o.id); if (!inSpan) S.seekFrame(a); else S.seekFrame(n); S.showTab && S.showTab("edit"); }],
+          [o.enabled ? "Don't redact" : "Redact", () => E.setEnabled([o.id], !o.enabled)],
+          ["Delete object", () => E.deleteObject(o.id), { danger: true, disabled: !manual, title: manual ? "" : "Detected objects can't be deleted: switch redaction off instead" }],
+        ]);
       });
       inner.append(row);
     }

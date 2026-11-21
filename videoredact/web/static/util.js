@@ -71,3 +71,21 @@ export function debounce(fn, ms) {
   d.cancel = () => clearTimeout(t);
   return d;
 }
+
+// Small right-click menu: items = [[label, fn, {danger, disabled}?], ...]. Closes on any outside click / Esc / scroll.
+let menuEl = null;
+export function closeMenu() { if (menuEl) { menuEl.remove(); menuEl = null; } }
+export function contextMenu(ev, items) {
+  ev.preventDefault(); ev.stopPropagation();
+  closeMenu();
+  menuEl = h("div", { class: "ctxmenu", role: "menu" }, items.map(([label, fn, o = {}]) =>
+    h("button", { role: "menuitem", class: o.danger ? "danger" : "", disabled: !!o.disabled, title: o.title || "",
+      onclick: e => { e.stopPropagation(); closeMenu(); fn(); } }, label)));
+  document.body.append(menuEl);
+  const r = menuEl.getBoundingClientRect();
+  menuEl.style.left = Math.min(ev.clientX, innerWidth - r.width - 4) + "px";
+  menuEl.style.top = Math.min(ev.clientY, innerHeight - r.height - 4) + "px";
+  const off = e => { if (menuEl && e.type === "keydown" && e.key !== "Escape") return; if (menuEl && e.target && menuEl.contains(e.target)) return; closeMenu(); done(); };
+  const done = () => { for (const t of ["pointerdown", "keydown", "wheel", "blur"]) window.removeEventListener(t, off, true); };
+  setTimeout(() => { for (const t of ["pointerdown", "keydown", "wheel", "blur"]) window.addEventListener(t, off, true); }, 0);
+}

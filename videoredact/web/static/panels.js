@@ -183,7 +183,8 @@ function objectsPane() {
       h("span", { class: "grow" }),
       h("button", { title: "Switch redaction ON for every shown object", onclick: () => objs.length && E.setEnabled(objs.map(o => o.id), true) }, "All shown: redact"),
       h("button", { title: "Switch redaction OFF for every shown object (e.g. false positives of a class)", onclick: () => objs.length && confirmBulk(objs) }, "All shown: don't redact"),
-      ...(selN > 0 ? [h("button", { class: "selbulk", onclick: () => E.setEnabled([...S.sel], true) }, `Selected (${selN}): redact`), h("button", { class: "selbulk", onclick: () => E.setEnabled([...S.sel], false) }, `Selected (${selN}): don't`)] : []),
+      // always present (disabled with no selection) so the list below never shifts under the pointer
+      h("button", { class: "selbulk", disabled: !selN, onclick: () => E.setEnabled([...S.sel], true) }, `Selected (${selN}): redact`), h("button", { class: "selbulk", disabled: !selN, onclick: () => E.setEnabled([...S.sel], false) }, `Selected (${selN}): don't`),
       h("button", { class: "tog" + (sheet ? " on" : ""), title: "Thumbnail sheet: click to multi-select, then bulk-set", onclick: () => { sheet = !sheet; render(); } }, "Sheet"));
     clear(list);
     const isLow = o => o.enabled && riskOf(o) >= 400;
@@ -225,7 +226,10 @@ function objectsPane() {
       h("div", { class: "grow ot" }, h("div", {}, h("i", { class: "dot", style: { background: col(o) } }), h("b", {}, o.label || o.id), h("span", { class: "dim" }, `  ${o.cls} - ${o.style || "default"}`)),
         h("div", { class: "dim small" }, `frames ${a}-${b} - ${o.keys.length} key${o.keys.length > 1 ? "s" : ""}`), h("div", { class: "bdg" }, badges(o))),
       h("label", { class: "tgl", title: "Redact this object (D)", onclick: e => e.stopPropagation() },
-        h("input", { type: "checkbox", checked: o.enabled, onchange: e => E.setEnabled([o.id], e.target.checked) }), h("span", {}, o.enabled ? "redact" : "off")));
+        h("input", { type: "checkbox", checked: o.enabled, onchange: e => E.setEnabled([o.id], e.target.checked) }), h("span", {}, o.enabled ? "redact" : "off")),
+      h("div", { class: "oacts" },
+        h("button", { class: "mini", title: "Edit this object (keyframes, span, style...)", onclick: e => { e.stopPropagation(); E.select(o.id); if (S.frame < a || S.frame > b) S.seekFrame(a); S.showTab("edit"); } }, "Edit"),
+        deleteBtn(o)));
     r.addEventListener("click", e => {
       const ids = visibleObjects().map(x => x.id);
       E.select(o.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey && S.primary ? ids.slice(Math.min(ids.indexOf(S.primary), ids.indexOf(o.id)), Math.max(ids.indexOf(S.primary), ids.indexOf(o.id)) + 1) : null });
@@ -241,6 +245,21 @@ function objectsPane() {
     return c;
   }
   return { el, render };
+}
+
+// Two-click delete: the first click arms the button ("Confirm?"), a second click within 4 s deletes.
+// Detector objects cannot be deleted (keeps the audit trail): switch redaction off instead.
+export function deleteBtn(o, label = "Delete") {
+  if (o.origin === "detector")
+    return h("button", { class: "mini", disabled: true, title: "Detected objects can't be deleted (keeps the audit trail): untick 'redact' to switch it off", onclick: e => e.stopPropagation() }, label);
+  let t = 0;
+  const b = h("button", { class: "mini danger", title: "Delete this region (click twice to confirm; undo with Z)", onclick: e => {
+    e.stopPropagation();
+    if (b.classList.contains("armed")) { clearTimeout(t); E.deleteObject(o.id); return; }
+    b.classList.add("armed"); b.textContent = "Confirm?";
+    t = setTimeout(() => { b.classList.remove("armed"); b.textContent = label; }, 4000);
+  } }, label);
+  return b;
 }
 
 // ====================================================================================== inspector + global style
@@ -281,12 +300,14 @@ function editPane() {
         h("button", { title: "[ : start = this frame", onclick: () => E.setSpan(o.id, S.frame, Math.max(S.frame, b)) }, "start=here"),
         h("button", { title: "] : end = this frame", onclick: () => E.setSpan(o.id, Math.min(a, S.frame), S.frame) }, "end=here")),
       h("div", { class: "row" }, h("b", {}, `Keyframes (${o.keys.length})`), h("span", { class: "grow" }),
-        h("button", { title: "I", onclick: () => E.addKeyHere(o) }, "Add key here"),
+        here && o.keys.length > 1 ? h("button", { title: "Delete the keyframe at this frame (X)", onclick: () => E.delKey(o.id, S.frame) }, "Remove key here")
+          : h("button", { title: "I", disabled: !!here, onclick: () => E.addKeyHere(o) }, "Add key here"),
         h("button", { title: "Split the object at this frame", onclick: () => E.splitAt(o) }, "Split here"),
-        o.origin !== "detector" ? h("button", { class: "danger", title: "Backspace", onclick: () => E.deleteObject(o.id) }, "Delete") : null),
+        o.origin !== "detector" ? deleteBtn(o, "Delete object") : null),
       h("div", { class: "keys-list" }, o.keys.map(k => h("div", { class: "krow" + (k[0] === S.frame ? " cur" : "") },
         h("a", { href: "#", onclick: e => { e.preventDefault(); S.seekFrame(k[0]); } }, "frame " + k[0]), h("span", { class: "dim" }, `${k[5]}  ${Math.round(k[1])},${Math.round(k[2])} - ${Math.round(k[3])},${Math.round(k[4])}`),
-        h("span", { class: "grow" }), o.keys.length > 1 ? h("button", { class: "mini", title: "Delete this keyframe", onclick: () => E.delKey(o.id, k[0]) }, "x") : null))),
+        h("span", { class: "grow" }), o.keys.length > 1 ? h("button", { class: "mini danger", title: "Delete this keyframe (undo with Z)", onclick: () => E.delKey(o.id, k[0]) }, "Delete") : null))),
+      o.keys.length > 1 ? h("div", { class: "dim small" }, "Tip: right-click a keyframe diamond on the timeline to delete it.") : null,
       here ? h("div", { class: "dim small" }, "This frame is a keyframe (drag the box to move it).") : h("div", { class: "dim small" }, "Drag or resize the box on any frame in the span to add a keyframe there; boxes interpolate linearly between keyframes."),
       o.flags && o.flags.length ? h("div", { class: "bdg" }, o.flags.map(f => h("span", { class: "flag" }, f))) : null);
   }
@@ -356,6 +377,22 @@ function outputPane() {
     el.append(audioBlock());
     // --- export
     el.append(exportBlock());
+    // --- backup of the review work
+    el.append(h("div", { class: "group" }, h("h3", {}, "Back up review edits"),
+      h("p", { class: "dim small" }, `Every edit is saved immediately to plan.json in this job's work folder (job ${S.jid}). Download a copy to keep it outside the work folder.`),
+      h("div", { class: "row" },
+        h("a", { class: "btn", href: `/api/jobs/${S.jid}/plan`, download: `${(S.job.label || S.jid).replace(/[^\w.-]+/g, "_")}.plan.rev${S.rev}.json` }, "Download plan.json"),
+        importBtn()),
+      h("p", { class: "dim small" }, "Import replaces all objects and style settings with the file's (same video only). It is one step: Z undoes it.")));
+  }
+  function importBtn() {
+    const inp = h("input", { type: "file", accept: ".json,application/json", class: "hidden", onchange: async e => {
+      const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+      const n = S.plan.objects.length;
+      if (n && !confirm(`Replace the current ${n} object(s) and style settings with the contents of ${f.name}? (undo with Z)`)) return;
+      await E.importPlan(await f.text());
+    } });
+    return h("span", {}, inp, h("button", { title: "Load a downloaded plan.json back into this job", onclick: () => inp.click() }, "Import plan.json..."));
   }
 
   function stageBar(s) {

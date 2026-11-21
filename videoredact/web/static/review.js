@@ -1,7 +1,7 @@
-// Review screen: proxy video with frame-accurate overlay, preview / exact modes, drag-resize boxes, region brush,
+// Review screen: proxy video with frame-accurate overlay, preview / exact modes, drag-resize boxes, new-region tool,
 // transport and keyboard flow. Timeline and side panels live in timeline.js / panels.js; edits in edits.js.
 import { api, subscribe } from "./api.js";
-import { $, h, clear, clamp, toast, fmtTC } from "./util.js";
+import { $, h, clear, clamp, toast, fmtTC, contextMenu } from "./util.js";
 import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, curMat, col, nextKey, keyAt } from "./state.js";
 import { motionContext, cellGrid, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
@@ -66,8 +66,8 @@ export async function mount(root, { args }) {
   const speed = h("select", { title: "Playback speed (scan faster)", onchange: e => { video.playbackRate = +e.target.value; } }, [0.25, 0.5, 1, 2, 4, 8].map(v => h("option", { value: v, selected: v === 1 }, v + "x")));
   const modeBtns = {};
   const mkMode = (m, label, tip) => (modeBtns[m] = h("button", { class: "tog", title: tip, onclick: () => setMode(S.mode === m ? "outline" : m) }, label));
-  const bBrush = h("button", { class: "tog", title: "Region brush (B): drag a box on the video", onclick: () => setTool(S.tool === "brush" ? null : "brush") }, "Region brush");
-  const brushFollow = h("select", { title: "Follow mode of the next brush region", onchange: e => { S.brushFollow = e.target.value; } },
+  const bBrush = h("button", { class: "tog", title: "New region (B): drag a box on the video to add a redaction region", onclick: () => setTool(S.tool === "brush" ? null : "brush") }, "New region");
+  const brushFollow = h("select", { title: "How the next new region moves", onchange: e => { S.brushFollow = e.target.value; } },
     h("option", { value: "none" }, "static / keyframes"), S.hasMotion ? h("option", { value: "scene" }, "follow scene") : null, h("option", { value: "object" }, "follow object (track)"));
   const cbDil = h("input", { type: "checkbox", checked: true, onchange: e => { S.layers.dilated = e.target.checked; emit("view"); } });
   const cbCand = h("input", { type: "checkbox", disabled: false, onchange: async e => { S.layers.cand = e.target.checked; if (S.layers.cand) { await ensureCandidates(); } emit("view"); } });
@@ -138,7 +138,8 @@ export async function mount(root, { args }) {
     let e = els.get(o.id); if (e) return e;
     const box = h("div", { class: "box", dataset: { id: o.id } }, h("span", { class: "lab" }), ...["nw", "ne", "sw", "se"].map(k => h("i", { class: "hd " + k, dataset: { k } })));
     const dil = h("div", { class: "dil" });
-    box.addEventListener("pointerdown", ev => boxDown(ev, o.id));
+    box.addEventListener("pointerdown", ev => { if (ev.button === 0) boxDown(ev, o.id); });
+    box.addEventListener("contextmenu", ev => boxMenu(ev, o.id));
     overlay.append(dil, box);
     e = { box, dil, lab: box.firstChild, vis: false }; els.set(o.id, e); return e;
   }
@@ -301,7 +302,20 @@ export async function mount(root, { args }) {
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   }
 
-  // region brush: drag a rectangle on the video
+  function boxMenu(ev, id) {
+    const o = objById(id); if (!o || S.rendered) return;
+    video.pause(); if (!S.sel.has(id)) E.select(id);
+    const n = S.frame, isKey = !!keyAt(o, n), last = o.keys.length <= 1, manual = o.origin !== "detector";
+    contextMenu(ev, [
+      isKey ? ["Delete keyframe here", () => E.delKey(id, n), { danger: true, disabled: last, title: last ? "The only keyframe: delete the object instead" : "" }]
+        : ["Add keyframe here", () => E.addKeyHere(o, n)],
+      ["Edit...", () => S.showTab && S.showTab("edit")],
+      [o.enabled ? "Don't redact" : "Redact", () => E.setEnabled([id], !o.enabled)],
+      ["Delete object", () => E.deleteObject(id), { danger: true, disabled: !manual, title: manual ? "" : "Detected objects can't be deleted: switch redaction off instead" }],
+    ]);
+  }
+
+  // new region: drag a rectangle on the video
   overlay.addEventListener("pointerdown", ev => {
     if (S.tool !== "brush" || ev.target !== overlay || S.rendered) return;
     ev.preventDefault(); video.pause();
@@ -330,8 +344,8 @@ export async function mount(root, { args }) {
     h("table", { class: "keys" }, ...[
       ["Space", "play / pause"], ["Left / Right", "step 1 frame (Shift: 10, Alt: 1 s)"], ["Home / End", "first / last frame"],
       ["J / K", "next / previous review item"], ["Enter", "accept current item"], ["D", "toggle redaction of selected object(s)"],
-      ["R", "redact the uncovered possible face / item box here (tracks it)"], ["B", "region brush: draw a box"], ["T", "track the selected object from this frame (follow object)"],
-      ["I", "add keyframe at this frame (current box)"], ["X", "delete keyframe at this frame"], ["[ / ]", "span start / end = this frame"],
+      ["R", "redact the uncovered possible face / item box here (tracks it)"], ["B", "new region: draw a box"], ["T", "track the selected object from this frame (follow object)"],
+      ["I", "add keyframe at this frame (current box)"], ["X / right-click", "delete keyframe at this frame (or right-click a keyframe on the timeline / a box)"], ["[ / ]", "span start / end = this frame"],
       [", / .", "previous / next keyframe or span end"], ["Tab / Shift+Tab", "next / previous object"], ["P", "preview (approx) on / off"], ["E", "exact preview on / off"],
       ["L", "possible-face layer"], ["M / Shift+M", "next / previous uncovered possible face"], ["Z / Shift+Z", "undo / redo"], ["G", "triage sheet (grid of open review items / residuals)"], ["Backspace", "delete selected manual region"],
       ["Esc", "cancel tool / clear selection"], ["?", "this help"]].map(([k, d]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, d)))),

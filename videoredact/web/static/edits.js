@@ -176,3 +176,22 @@ export async function redactCandidate(n, box) {
 }
 
 export const keyOf = keyAt;
+
+// Restore a downloaded plan.json: one undoable request (replace all objects + render/audio settings).
+// Refuses a plan made for a different video (size / frame count / fps must match).
+export async function importPlan(text) {
+  let p;
+  try { p = JSON.parse(text); } catch (e) { toast("Not a JSON file", "err"); return null; }
+  if (!p || p.schema !== S.plan.schema || !Array.isArray(p.objects) || !p.video) { toast("Not a videoredact plan file", "err", 6000); return null; }
+  const a = p.video, b = S.plan.video;
+  if (a.width !== b.width || a.height !== b.height || a.n_frames !== b.n_frames || String(a.fps) !== String(b.fps)) {
+    toast(`This plan is for a different video (${a.width}x${a.height}, ${a.n_frames} frames); this job is ${b.width}x${b.height}, ${b.n_frames} frames`, "err", 8000);
+    return null;
+  }
+  const ops = [...S.plan.objects.map(o => ({ op: "delete", id: o.id })), ...p.objects.map(o => ({ op: "put", object: o }))];
+  if (p.render) ops.push({ op: "render", render: p.render });
+  if (p.audio) ops.push({ op: "audio", audio: p.audio });
+  const resp = await sendOps(ops, { note: `import plan (rev ${p.rev ?? "?"})` });
+  if (resp) toast(`Imported ${p.objects.length} object(s) from plan rev ${p.rev ?? "?"} (undo with Z)`, "ok", 5000);
+  return resp;
+}

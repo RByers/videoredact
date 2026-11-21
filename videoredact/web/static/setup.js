@@ -115,7 +115,7 @@ export async function mount(root) {
             h("input", { type: "checkbox", disabled: dis || c.manual_only, checked: inSettings && settings.classes[c.id].enabled, onchange: e => setS(`classes.${c.id}.enabled`, e.target.checked) }),
             h("span", {}, h("b", {}, c.label),
               c.experimental ? h("span", { class: "badge warn", title: "recall not validated; review carefully" }, "experimental") : null,
-              c.manual_only ? h("span", { class: "badge", title: "draw with the region brush in review" }, "manual region only") : null,
+              c.manual_only ? h("span", { class: "badge", title: "draw with New region in review" }, "manual region only") : null,
               h("span", { class: "dim" }, c.default ? "" : "")));
         }),
         h("label", { class: "chk sub" }, h("input", { type: "checkbox", disabled: dis || !settings.classes.face.enabled, checked: headEff, onchange: e => setS("classes.face.head_fallback", e.target.checked) }),
