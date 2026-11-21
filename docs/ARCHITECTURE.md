@@ -2,16 +2,13 @@
 
 Status: draft, 2026-11-21. Requirements: `REQUIREMENTS.md` (R-xx, T-xx). Validation: `VALIDATION_PLAN.md` (V-x).
 Evidence keys as in REQUIREMENTS.md (MF, TO, SV, ML, PDT, PRV, PUI, PRC). **[M]** measured, **[A]** assumed.
-Sections marked **PENDING proto-recall** are placeholders for `research/proto-recall.md` (ensemble recall on WIDER FACE,
-incl. head/person fallbacks) and are isolated so they can be replaced without touching the rest.
+**PENDING proto-recall** marks isolated placeholders for `research/proto-recall.md` (ensemble + head/person fallback recall).
 
 ## 1. Principles
-1. **Fail closed.** Leaks are failures; over-redaction is a cost (TO §0). Every uncertain case is redacted *and* queued.
+1. **Fail closed.** Leaks are failures; over-redaction is a cost (TO preamble). Every uncertain case is redacted *and* queued.
 2. **Frame index is the identity.** Everything is keyed by decoded-frame index `n` + display-space source pixels (PRV §9.6, PUI).
-3. **Immutable machine output + operator layer.** Detections/tracks are never edited in place; operator edits are a separate,
-   replayable layer (PUI §Recommended).
-4. **One renderer code path** for preview frame, draft and final output (R-11). **Verify shares no code with render** (PRV §6).
-5. **Stages are files.** Each CLI stage reads/writes files in the job dir, is idempotent (input hashes recorded) and resumable.
+3. **Immutable machine output + operator layer.** Tracks are never edited in place; edits are a replayable layer (PUI).
+4. **One renderer path** for preview, draft, final (R-11); **verify shares no code with render** (PRV §6). 5. **Stages are files**: idempotent, resumable.
 
 ## 2. CLI (single entry point `bin/redact`, Python package `redact/`)
 | Command | Reads | Writes (job dir) | Notes |
@@ -30,8 +27,7 @@ incl. head/person fallbacks) and are isolated so they can be replaced without to
 Exit codes: 0 ok, 2 usage, 3 blocking findings, 4 unsupported input, 5 integrity failure (hash/schema/frame count).
 
 ## 3. On-disk layout
-Job root default `~/RedactWork/` (internal disk, never the stick; R-03). Job id = `j_` + first 10 hex of source SHA-256
-(no source filename anywhere in paths; the original name lives only in `job.json`).
+Job root `~/RedactWork/` (internal disk, never the stick; R-03). Job id = `j_` + 10 hex of source SHA-256 (no source name in paths).
 ```
 ~/RedactWork/j_3f9a0c12de/
   job.json            source path+name, sha256, size, ingest time, tool version, stage states + input hashes
@@ -42,9 +38,8 @@ Job root default `~/RedactWork/` (internal disk, never the stick; R-03). Job id 
   detect/*.jsonl.gz   per frame: [n, [[x0,y0,x1,y1,score,cls], ...]] per model, display-space source px
   tracks.json         machine objects (schema §5.1)          groups.json   person-group suggestions (§10)
   edits.json          operator layer (§5.2)                  settings.json resolved policy profile (§5.3)
-  render/             out.mp4, plan.materialized.json.gz, preview cache
-  verify/report.json  checks + re-detection residuals        audit.jsonl   hash-chained log (§5.4)
-  manifest.json       written at export
+  render/             out.mp4, plan.materialized.json.gz       verify/report.json  checks + re-detection residuals
+  audit.jsonl         hash-chained log (§5.4)                  manifest.json       written at export
 ```
 Written back to the stick by `export` only: `<DEST>/<output-name>.mp4` (name operator-chosen or `redacted_<jobid>.mp4`)
 and, if D11 allows, `<output-name>.report.json` (sanitised: hashes, versions, settings, object list, no source name/tags).
@@ -89,8 +84,7 @@ effective = base + corr, corr linear between corr keys, held outside), `pin(obj,
 Materialised box = clip(even_round_outward(dilate(base+corr, margins)), frame); min margin ≥ 8 px for codec bleed (PRV §6 [M]).
 
 ### 5.4 `audit.jsonl`
-`{"seq":41,"t":"…Z","actor":"cli|ui","event":"render","args":{…},"in":{"tracks":"sha…"},"out":{"out.mp4":"sha…"},
-"prev":"<h40>","h":"sha256(prev||canonical_json(entry))"}`. Never contains pixels or source tag values (T-10).
+`{"seq":41,"t":"…","actor":"cli|ui","event":"render","args":{…},"in":{…sha},"out":{…sha},"prev":"<h40>","h":"sha256(prev||json)"}`; no pixels or source tags (T-10).
 
 ## 6. Detection — **PENDING proto-recall** (replace this section's table when PRC lands)
 | Role | Current choice | Evidence | Status |
@@ -101,8 +95,8 @@ Materialised box = clip(even_round_outward(dilate(base+corr, margins)), frame); 
 | Plates | yolo-v9-t-640 end2end ONNX, 640 tiles, CoreML EP; re-export without end2end NMS (numpy NMS) | PDT Q2 [M]: CoreML 1.5-9x faster; crashes on empty NMS | Recall **not measured** (no footage) |
 | Candidates | every model's raw output down to score 0.1, stored, not redacted, shown in miss-hunting | §11 | [A] |
 | Validator (verify only) | different family / higher cost than planning set | §15 | PENDING PRC |
-Hybrid cadence (default; `--thorough` = tiles every frame): full-frame YuNet every frame, tiles + plate tiles every 3rd frame,
-tracker bridges. **[A]** untested; V-A must show no recall loss vs every-frame tiles on video GT before it becomes default.
+Hybrid cadence (default; `--thorough` = tiles every frame): full-frame YuNet every frame, face+plate tiles every 3rd frame;
+**[A]** untested: becomes default only if V-A shows no recall loss vs every-frame tiles.
 Detector registry: each model = id, file SHA-256 (checked at load), license tag, input/output adapter; adding one touches 1 file.
 
 ## 7. Tracking and the leak-prevention chain
@@ -113,7 +107,7 @@ linear gap fill (≤1.5 s; longer gaps bridged too but flagged `long_gap`), pad 
 |---|---|---|
 | L1 | Low thresholds + tiles; candidates ≥0.1 kept for review | PDT Q1 [M] |
 | L2 | Every detection ≥ 0.3 belongs to a redacted object (no confirmation) | PDT Q3 [M]: 0 uncovered frames by construction |
-| L3 | Gap fill + fragment link + pad + dilation | PDT Q3 [M]: removes 82-95% of flicker events; 8/8 residual inspected were metric artefacts [I] |
+| L3 | Gap fill + fragment link + pad + dilation | PDT Q3 [M]: removes 82-95% of flicker events; 8/8 residuals inspected were metric artefacts [by eye] |
 | L4 | Head/person fallback boxes where no face track overlaps | PENDING PRC |
 | L5 | Min margin 8 px, even-rounded boxes (chroma), fill before encode | PRV §6 [M] (bleed ≤ ~7 px) |
 | L6 | Operator review queue + miss-hunting (§11) | [A], V-H |
@@ -121,11 +115,10 @@ linear gap fill (≤1.5 s; longer gaps bridged too but flagged `long_gap`), pad 
 | L8 | Export gate: no unresolved residual hit, no unvisited P0/P1 item | R-15 |
 
 ## 8. Default-on redaction (R-07, D3)
-Every object from detection, fallback and manual creation starts `redact=true`. Justification: (a) the audit penalises
-leaks, not over-redaction (brief, TO §0); (b) with PDT's 76-700 tracks per crowd clip [M], an opt-in design makes every
-missed click a leak, while default-on makes every missed click only an over-redaction; (c) operator time then goes to
-misses, not confirming hundreds of true positives (MF toil 2). Cost: FP boxes (fabric, lamps, signs, OSD: PDT Q1/Q2 [M])
-appear in the output unless switched off; bulk "off" filters exist (§11) and D3 lets the owner choose otherwise.
+Every detected, fallback and manual object starts `redact=true`. Why: (a) the audit penalises leaks, not over-redaction (brief,
+TO preamble); (b) at 76-700 tracks per crowd clip (PDT Q3 [M]) opt-in turns every missed click into a leak, default-on only into
+over-redaction; (c) operator time goes to misses, not confirming hundreds of true positives (MF toil 2). Cost: FP boxes (fabric,
+lamps, signs, OSD: PDT Q1/Q2 [M]) stay unless switched off; bulk "off" filters exist (§11); D3 lets the owner choose otherwise.
 
 ## 9. Manual "redact this object" (R-08)
 1. Operator presses `R` and clicks a face (snaps to any candidate/detection box under the cursor in this frame) or drags a box.
@@ -133,14 +126,12 @@ appear in the output unless switched off; bulk "off" filters exist (§11) and D3
    box (IoU ≥ 0.3) and continue through them; (b) between/after detections run OpenCV CSRT (Apple `VNTrackObjectRequest` if
    P11 shows it better) **forward and backward** on source frames until confidence drops, the box jumps > 50% of its size,
    or 10 s; (c) stop points become `track_lost` queue items with a marker on the timeline.
-3. Result = object `origin:manual`, keys `prop` every frame (compacted to keys where linear error > 1 px), span padded like
-   any track. At a lost marker the operator drags the box and presses `T` to continue propagation from there.
-P11 (propagation quality) is **not measured** [A]; it is part of M1-W3 and V-A.
+3. Result = normal object (`origin:manual`, `prop` keys compacted at 1 px error, padded); at a lost marker: drag, `T` continues.
+   Propagation quality (P11) is **not measured** [A]; part of M1-W3 and V-A.
 
 ## 10. Person grouping (R-21) — suggestion only
-SFace embeddings + average-linkage (cosine ≥ 0.363) + cannot-link for co-occurring tracks (PDT Q3 [M]: 2x fewer units,
-but ≥6 of 17 multi-track groups mixed people on small faces). Groups are UI conveniences: "off" on a group opens a sheet
-of its tracks' thumbnails; only checked tracks turn off. Turning a group **on** is applied directly (safe direction).
+SFace + average-linkage (cos ≥ 0.363) + cannot-link for co-occurring tracks (PDT Q3 [M]: ~2x fewer units, but ≥6/17 groups mixed
+people on small faces). "Off" on a group opens its tracks' thumbnails; only checked tracks turn off. "On" applies directly (safe).
 
 ## 11. Risk-ranked review and miss-hunting (R-10)
 Operator time goes to the things that can leak. Queue order (each item auto-seeks and loops its frames):
@@ -158,10 +149,9 @@ outlines; clicking a face creates a manual object at that frame and propagates. 
 the scan to be completed (or explicitly waived with a reason in the log). Fast scan = 2-4x playback of the draft render.
 
 ## 12. Redaction styles (R-11, D4)
-`solid` (default; constant colour in YUV, black by default). `pixelate` = ≤4×4 cells per box, 3-bit quantised, plus noise,
-over a solid base so no high-frequency source survives (PRV §9.3; TO §2.5); UI shows "cosmetic; still reveals coarse
-colour/shape; not reversible by construction but weaker than solid". True Gaussian blur is **not offered** (reversible / multi-frame
-super-resolution, TO §2.5). Shape: box default; ellipse COULD (R-32). Preview: CSS overlay live + exact server PNG.
+`solid` default (constant YUV colour, black). `pixelate` = ≤4×4 cells/box, 3-bit, noise, over solid (PRV §9.3), with UI warning
+"cosmetic: reveals coarse colour/shape, weaker than solid". Gaussian blur **not offered** (reversible, multi-frame super-resolution,
+TO §2.5). Shape: box default; ellipse COULD (R-32). Preview: CSS overlay live + exact server PNG.
 
 ## 13. Audio policy (R-12, D6)
 Per video, recorded in `edits.json`: `drop` | `keep` (decode → AAC re-encode, same layout) | `mute` ranges (decode, zero samples,
@@ -225,11 +215,8 @@ zstd only if both ends' bsdtar support it, not assumed), and copies tarball + `i
 Runtime: `bin/redact` runs `vendor/python/bin/python3 -I -m redact` under `sandbox-exec` deny-network-except-loopback (T-01) [A].
 
 ## 19. Repo layout, testing, implementation plan
-```
-bin/redact  redact/{cli.py, job/, media/, detect/, track/, plan/, render/, verify/, review/, deploy/}  ui/{index.html,*.js,*.css}
-scripts/{install_deps.sh, deps.lock, requirements.in, smoke_test.sh, sandbox.sb}  tests/{unit/, golden/, corpus/, faults/, e2e/, ui/}
-prototypes/ (frozen)  docs/   — gitignored: vendor/ models/ samples/ work/ dist/
-```
+Repo: `bin/redact`, `redact/{cli.py,job,media,detect,track,plan,render,verify,review,deploy}/`, `ui/`, `scripts/` (+`sandbox.sb`),
+`tests/{unit,golden,corpus,faults,e2e,ui}/`, `prototypes/` (frozen), `docs/`; gitignored: `vendor/ models/ samples/ work/ dist/`.
 Testing: pytest unit per package; golden vectors for materialisation run in pytest **and** in the browser self-test; synthetic
 nasty corpus generated by `tests/corpus/make_corpus.sh` into `work/` (never committed); PRV fault injection as regression tests;
 `@samples` e2e tests on `samples/`; pytest plugin that fails on any non-loopback socket; import-boundary test (verify ↛ render).

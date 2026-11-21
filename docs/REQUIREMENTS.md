@@ -11,7 +11,7 @@ Evidence keys: **MF** `research/market-features.md`, **TO** `research/tech-optio
 Reliably remove sensitive visual content (faces, licence plates; later screens/text) and, by explicit decision, audio from
 videos on an **air-gapped Apple-silicon Mac**, so that an **independent professional redaction audit finds no issues**.
 Primary success metric: zero audit findings. Secondary: operator minutes per minute of video.
-Guiding rule (TO §0, MF §3): leaks are failures, over-redaction is a cost. Every stage fails closed.
+Guiding rule (TO preamble, MF §3): leaks are failures, over-redaction is a cost. Every stage fails closed.
 
 In scope v1: macOS arm64 (M1 16 GB reference), CLI pipeline + localhost web review app, faces + plates + head/person fallback,
 manual objects, solid/pixelate styles, audio drop/keep/mute-ranges, metadata-clean MP4 output, self-verification, stick deployment.
