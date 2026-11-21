@@ -41,6 +41,8 @@ def cache(clip: str, nmax: int, out: str) -> None:
     print("done", time.time() - t0)
 
 
+REF_THR = float(__import__("os").environ.get("P13_REF_THR", "0.3"))
+
 CONFIGS = {
     # name: face {full, tiles, up2}, head {full, tiles}, stagger
     "fast(common)": ({"full": 1, "tiles": 3, "up2": 0}, {"full": 0, "tiles": 0}, False),
@@ -107,7 +109,7 @@ def cadence(path: str, clip: str | None = None) -> dict:
     rp = presets.default_render_params(Settings()).model_dump(mode="json")
     # reference faces: union of every face view, merged, >= 0.3
     ref = {r["n"]: [x for x in merge_dets([[*b[:4], b[4], "face"] for v in ("full", "tiles", "up2")
-                                           for b in r["f_" + v]]) if x[4] >= 0.3] for r in rows}
+                                           for b in r["f_" + v]]) if x[4] >= REF_THR] for r in rows}
     rects = {v: _tile_rects(w, h, v) for v in ("tiles", "up2")}
     results = {}
     for name, (fc, hc, stagger) in CONFIGS.items():

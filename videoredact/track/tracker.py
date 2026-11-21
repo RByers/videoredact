@@ -24,7 +24,7 @@ from scipy.optimize import linear_sum_assignment
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 
 DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
-                long_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6)
+                long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6)
 
 
 @dataclass
@@ -105,6 +105,7 @@ def bytetrack(frames: Sequence[tuple[int, list]], fps: float, apply_thr: float, 
     """frames: [(n, [(box np4, score), ...])] for ONE shot, sorted by n, only frames the detector ran on."""
     hi = max(p["hi"], apply_thr)
     max_age = max(1, int(round(p["max_age_s"] * fps)))
+    weak_age = max(1, int(round(p["weak_gap_s"] * fps)))
     active: list[Trk] = []
     done: list[Trk] = []
     for n, dets in frames:
@@ -128,7 +129,10 @@ def bytetrack(frames: Sequence[tuple[int, list]], fps: float, apply_thr: float, 
             active.append(t)
         still = []
         for t in active:
-            (done if n - t.last_n > max_age else still).append(t)
+            # weak tracks (never >= hi) are not held long: sporadic low-score false positives would otherwise be
+            # bridged by long interpolations; their pad keys still cover 0.5 s each side
+            age = max_age if t.max_score() >= hi else weak_age
+            (done if n - t.last_n > age else still).append(t)
         active = still
     return done + active
 
@@ -196,6 +200,8 @@ def _end_velocity(t: Trk, at_end: bool, k: int = 5) -> np.ndarray:
 
 def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple[list[Trk], int]:
     gap_max = max(1, int(round(p["link_gap_s"] * fps)))
+    weak_gap = max(1, int(round(p["weak_gap_s"] * fps)))
+    hi = p["hi"]
     starts: dict[int, list[Trk]] = {}
     for b in tracks:
         starts.setdefault(b.first_n, []).append(b)
@@ -211,6 +217,8 @@ def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple
                 break
             for b in starts[sn]:
                 if b is a or b.cls != a.cls:
+                    continue
+                if g > weak_gap and (a.max_score() < hi or b.max_score() < hi):
                     continue
                 pa = cam.carry(a.obs[ea][0], ea, sn) + va * g
                 fb = b.obs[sn][0]
@@ -284,15 +292,17 @@ def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps:
         if b - a > lg:
             flags.append(f"long_gap:{a}-{b}")
     keys = compact(keys, p["compact_tol"])
-    pad = max(0, int(round(p["pad_s"] * fps)))
+    # weak objects (never >= hi, mostly sporadic false positives) get half the padding
+    pad_s = p["pad_s"] if t.max_score() >= p["hi"] else 0.5 * p["pad_s"]
+    pad = max(0, int(round(pad_s * fps)))
 
     def padded(box: np.ndarray, v: np.ndarray, d: int) -> list[float]:
-        """Union of the held box and the box moved by the (clamped) end velocity, grown with the distance: covers
-        both 'stopped' and 'kept moving' without trusting a noisy extrapolation."""
+        """Box moved by the end velocity (clamped to 5 % of its size per frame) and grown with the distance. The
+        materialisation adds a motion margin of half the shift (+ global motion) on pad and interpolated frames,
+        so the held position stays mostly covered too."""
         w0, h0 = box[2] - box[0], box[3] - box[1]
-        vmax = 0.1 * max(w0, h0)
-        moved = box + np.clip(v, -vmax, vmax) * d
-        b = np.array([min(box[0], moved[0]), min(box[1], moved[1]), max(box[2], moved[2]), max(box[3], moved[3])])
+        vmax = 0.05 * max(w0, h0)
+        b = box + np.clip(v, -vmax, vmax) * d
         w, h = b[2] - b[0], b[3] - b[1]
         g = p["pad_grow"] * (d / max(pad, 1))
         b = np.array([b[0] - g * w / 2, b[1] - g * h / 2, b[2] + g * w / 2, b[3] + g * h / 2])
