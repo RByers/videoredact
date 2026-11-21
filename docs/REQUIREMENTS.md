@@ -3,7 +3,7 @@
 Status: draft for owner review, 2026-11-21. Companion docs: `ARCHITECTURE.md`, `VALIDATION_PLAN.md`.
 Evidence keys: **MF** `research/market-features.md`, **TO** `research/tech-options.md`, **SV** `research/sample-videos.md`,
 **ML** `research/model-licenses.md`, **PDT** `research/proto-detect-track.md`, **PRV** `research/proto-render-verify.md`,
-**PUI** `research/proto-review-ui.md`, **PRC** `research/proto-recall.md` (PENDING). Tags: **[M]** measured in a prototype,
+**PUI** `research/proto-review-ui.md`, **PRC** `research/proto-recall.md`. Tags: **[M]** measured in a prototype,
 **[A]** assumed / not yet measured. "Owner decision" items are listed in ARCHITECTURE.md §20 (D1..D12).
 
 ## 1. Scope
@@ -13,7 +13,7 @@ videos on an **air-gapped Apple-silicon Mac**, so that an **independent professi
 Primary success metric: zero audit findings. Secondary: operator minutes per minute of video.
 Guiding rule (TO preamble, MF §3): leaks are failures, over-redaction is a cost. Every stage fails closed.
 
-In scope v1: macOS arm64 (M1 16 GB reference), CLI pipeline + localhost web review app, faces + plates + head/person fallback,
+In scope v1: macOS arm64 (M1 16 GB reference), CLI pipeline + localhost web review app, faces + plates + pose-derived head boxes,
 manual objects, solid/pixelate styles, audio drop/keep/mute-ranges, metadata-clean MP4 output, self-verification, stick deployment.
 
 ## 2. Personas and workflow
@@ -41,13 +41,13 @@ Priorities: MUST / SHOULD / COULD / WON'T (v1). Acceptance criteria (AC) are tes
 | R-01 | No network use at runtime; all code, models, binaries local; web app binds 127.0.0.1 only; no CDN/remote assets | Brief; MF R-01 | Full ingest→export run under a deny-network sandbox succeeds; socket guard logs 0 non-loopback connects [V-G] |
 | R-02 | Originals are never modified: sources opened read-only, hashed at ingest and re-hashed at export | Brief; MF F18 | SHA-256 of every source identical before/after a full run; stick diff shows writes only under the chosen output dir [V-G] |
 | R-03 | All working data on the internal disk in a per-video job dir; only final outputs (+ optional report) written to the stick; `purge` removes a job | Brief | After `export`, stick contains only sources + outputs; after `purge`, job dir gone and no other files created outside job/vendor [V-G] |
-| R-04 | Detect faces and licence plates automatically on (effectively) every frame, at small sizes (tiling), with low thresholds | MF R-02; PDT Q1/Q2 [M] | Coverage recall targets in VALIDATION_PLAN V-A met (PENDING proto-recall) |
-| R-05 | Recall net for undetectable faces: head/person-level fallback boxes (redacted by default or queued, per D2) | PDT Q1 [M]: 9/118 faces missed by all detectors; Vision humans unusable | Fallback raises frame-level coverage on V-A hard subsets (PENDING proto-recall) |
+| R-04 | Detect faces and licence plates automatically on (effectively) every frame, multi-scale (tiles, 2x tiles), low thresholds; selectable detector profile P (permissive) / N (non-commercial, D1) | MF R-02; PDT Q2 [M]; PRC [M]: P 94.6%, N 95.6% coverage recall ≥10 px on WIDER | Profile reproduces PRC numbers on the same WIDER subset (±1 pt); V-A video targets met |
+| R-05 | Recall net beyond the face detector: RTMO pose-keypoint head boxes (backs of heads, profiles, occluded) redacted by default (D2); person-level head toggle | PRC [M]: heads lift ≥64 px recall 97.6→99.9%, no help < 16 px; Vision humans/pose weaker | Head boxes present on V-A clips with backs of heads; ≥64 px coverage ≥ 99.5% on WIDER |
 | R-06 | Leak-prevention tracking chain on by default: low-score association, no confirmation, fragment linking, gap interpolation, temporal pad, spatial dilation | MF F1-F3; PDT Q3 [M] | Every raw detection ≥ threshold covered by plan (0 uncovered); leaked-frame count per GT track = 0 on V-A video set [V-A] |
 | R-07 | Default-on: every detected object is redacted unless the operator turns it off | MF R-04; ARCH §8 | `redact auto` with zero operator input yields a plan with every track `redact=true` [unit] |
 | R-08 | "Redact this object": click a candidate or draw a box on one frame → automatic propagation forward and backward → normal track with visible "track lost" markers | Brief; MF R-10 | On V-A clips, propagated track covers ≥95% of GT frames before first lost marker or drift < 10% box size [A, V-A] |
 | R-09 | Web review: frame-accurate overlay on a proxy; per-object on/off; drag/resize creates keyframes; timeline span shrink/expand; undo/redo; autosave | Brief; PUI [M] | Self-test 0 mismatches in 100 seeks + 200 steps + playback in Chrome and Safari [V-F]; edit round-trip tests pass [V-F] |
-| R-10 | Risk-ranked review queue, keyboard flow, bulk actions, miss-hunting aids (sub-threshold candidates, fallback boxes, scan view) | MF toil 2/5, F16; PDT Q3 [M] (76-700 tracks per crowd clip) | Operator-time protocol V-H meets target (≤ 3 min/min on crowd clips, ≤ 1 min/min on sparse clips) [A, V-H] |
+| R-10 | Risk-ranked review queue, keyboard flow, bulk actions, miss-hunting aids ("possible face" layer 0.1-0.3, person tracks without face/head box, scan view, crowd tile review), region brush for crowds/posters/screens | MF toil 2/5, F16; PDT Q3 [M] (76-700 tracks per crowd clip); PRC [M] residual misses (blur, dark, <10 px) | Operator-time protocol V-H meets target (≤ 3 min/min on crowd clips, ≤ 1 min/min on sparse clips) [A, V-H] |
 | R-11 | Redaction settings per class: style (solid default; pixelate with reversibility warning), buffer/margin, temporal pad; exact server-rendered preview frame | Brief; TO §2.5; PRV §9.3 | Preview PNG pixel-identical to final render of that frame (same code path) [V-C] |
 | R-12 | Audio is an explicit per-video decision: drop / keep (re-encoded) / mute ranges (re-encoded). Never packet copy. No silent pass-through | MF F11/F12, R-07; PRV §4 [M] | Render refuses without a decision (except policy default in `auto`); muted ranges RMS exactly 0 [V-C] |
 | R-13 | Re-encode every output frame from decoded frames; preserve per-frame PTS and frame count; bake rotation; preserve 10-bit/HDR colour tags | MF F14/F15; PRV §1 [M] | V-E corpus: frame count equal, max PTS diff 0, verify PASS on all supported inputs; unsupported inputs hard-stop with a clear message |
@@ -57,14 +57,14 @@ Priorities: MUST / SHOULD / COULD / WON'T (v1). Acceptance criteria (AC) are tes
 | R-17 | Simple idempotent, resumable CLI stages + one-shot `redact auto`; machine-readable exit codes | Brief; MF R-13 | Re-running any stage with unchanged inputs is a no-op; killing mid-stage and re-running completes [V-E] |
 | R-18 | Packaging: rootless, brew-free install script into `vendor/`; nothing vendored in git; `redact deploy <stick>` copies the full app; offline install by folder copy (+ `install.sh`) with checksums | Brief; TO §2.8 | Install from stick as a different macOS user, network off, passes `redact selftest` [V-G] |
 | R-19 | Handle nasty inputs: VFR, rotation 0/90/180/270, B-frames + start offset/edit lists, non-square SAR, 10-bit/HDR, odd pixel formats; anything else (flips, MV-HEVC 2nd view, field-coded interlace, >1 video stream) is a hard stop, never silently mishandled | MF R-14; PRV §1/§9.5 [M]; PDT Q1 (SAR trap) [M] | V-E corpus: each case either PASS or explicit refusal; 0 silent failures |
-| R-20 | Throughput on M1 16 GB: unattended pipeline ≤ 5 machine-min per min of 1080p30; review app responsive (overlay < 1 ms/frame) | PDT Q4 [M]; PRV §3 [M]; PUI perf [M] | Benchmark on V-E/SV clips [V-H]; 4K budget per D9 |
+| R-20 | Throughput on M1 16 GB: unattended `auto` incl. re-detection ≤ 25 machine-min per min of 1080p30 (overnight batch); review app responsive (overlay < 1 ms/frame) | PRC [M]: P every frame ≈ 1.56 s/frame (~47 min/min); staggered cadence ~11 min/min [A]; PRV §3, PUI [M] | Benchmark on V-E/SV clips [V-H]; 4K and volume per D9 |
 
 ### 3.2 SHOULD
 
 | ID | Requirement | Basis |
 |---|---|---|
 | R-21 | Person grouping (SFace clusters) as suggestions only; group "off" expands to per-track thumbnails for confirmation | PDT Q3 [M]: grouping mixes people on small/blurry faces |
-| R-22 | Static region objects (e.g. burned-in OSD/timestamp, fixed screen) spanning the whole clip in one action | PDT Q2 [M]: OSD triggers plate FPs; D7 |
+| R-22 | Static region objects (burned-in OSD/timestamp, fixed screen) for the whole clip in one action (brush, R-10) | PDT Q2 [M]: OSD triggers plate FPs; D7 |
 | R-23 | Screen/document/text candidate detection (Apple Vision text) presented as queue items, default per D2 | MF table stakes; TO §2.4 [A] |
 | R-24 | Batch mode over a whole stick directory; resumable queue | MF R-21 |
 | R-25 | Redaction reason tag per object + SWGDE-style worksheet export (JSON/CSV) | MF R-20 |
@@ -90,7 +90,7 @@ Priorities: MUST / SHOULD / COULD / WON'T (v1). Acceptance criteria (AC) are tes
 | N-03 | Multi-user server, RBAC, case management, remote access | Single local operator |
 | N-04 | Live/real-time redaction; still images; PDFs | Scope |
 | N-05 | Voice scrambling / pitch shift | Reversible or weak (MF F12); drop or mute instead |
-| N-06 | Guaranteeing detection of every sensitive pixel without operator review | Impossible; see VALIDATION_PLAN residual risks (V-I) |
+| N-06 | Guaranteeing detection of every sensitive pixel without operator review | Impossible: best ensemble ~95% per frame ≥10 px, 78% <10 px (PRC [M]); see V-I |
 | N-07 | Intel Macs, Windows, Linux | Not the target (D8) |
 | N-08 | Model training / fine-tuning UI | Scope |
 | N-09 | Matching the source codec/container byte-for-byte or keeping Dolby Vision RPU | Re-encode is mandatory (R-13) |

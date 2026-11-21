@@ -1,8 +1,7 @@
 # Validation plan: proving the independent audit will find nothing
 
 Status: draft, 2026-11-21. Requirements `REQUIREMENTS.md` (R-xx, T-xx), design `ARCHITECTURE.md` (§x, Dx).
-Evidence keys as in REQUIREMENTS.md. **[M]** measured, **[A]** assumed. Targets marked **PENDING proto-recall** get their
-baselines from `research/proto-recall.md`. All results go to `docs/validation/<V-x>.md` with raw JSON in `work/` (gitignored).
+Evidence keys as in REQUIREMENTS.md. **[M]** measured, **[A]** assumed. Detector baselines: PRC (WIDER FACE, ARCH §6). Results go to `docs/validation/<V-x>.md` with raw JSON in `work/` (gitignored).
 
 We cannot see the downstream audit, so we emulate it with strictly stronger checks than we use in the pipeline, measure on
 ground truth (GT) that is **independent of our detectors** (PDT's by-eye GT was biased toward detectable faces, PDT §Q1), and
@@ -12,38 +11,38 @@ state plainly what remains for the operator.
 
 | Set | Content | Licence / use | Purpose |
 |---|---|---|---|
-| WIDER FACE val | 3.2k images, small/occluded/profile faces | Non-commercial research, internal eval only (TO §2.9) | Per-size image recall of detector ensemble (PRC) |
+| WIDER FACE val (PRC's fixed 500-image subset, seed 0, 4,617 faces) | small/occluded/profile faces | CC BY-NC-ND 4.0, local eval only, never committed | Detector regression vs PRC numbers; profile/threshold changes |
 | Owner clips (V-J) | 5-10 representative clips, 30-60 s | Owner's | **Primary acceptance set** |
 | SV clips (talking head, crowd, dashcam, bodycam night) | 16 clips, labelled by us | CC0/PD/CC-BY-SA/Mixkit (SV) | Video GT until owner clips arrive |
 | ChokePoint / 300-VW | faces entering/leaving, video | Research only (SV) | Track start/end behaviour (F1) |
 | Open Images "Vehicle registration plate", CCPD subset, owner dashcam | plates | CC BY / MIT / owner | Plate recall (currently **unmeasured**, PDT Q2) |
 
-GT protocol: label faces, heads (incl. backs of heads, per D2) and plates in our own review UI as manual objects with
-keyframes every 5th frame plus all entry/exit frames, interpolated and checked frame-by-frame at entry/exit. Two labellers on
-20% of clips; disagreements adjudicated. Labelling starts from an empty plan (no detector boxes shown) to avoid bias.
+GT protocol: label faces, heads (incl. backs, D2) and plates in our UI from an empty plan (no detector boxes: avoids bias), keys every
+5th frame + all entry/exit frames checked frame-by-frame; two labellers on 20% of clips, disagreements adjudicated.
 
 Metrics (computed by `tests/e2e/recall.py` from GT + materialised plan, same dilation as the renderer):
 | Metric | Definition |
 |---|---|
-| Coverage recall | fraction of GT boxes ≥ 95% of whose area lies inside redacted pixels, by GT height bucket <16, 16-32, 32-64, ≥64 px |
+| Coverage recall | detector level: PRC rule (centre + ≥70% area inside 25%-dilated boxes); acceptance: ≥95% of GT area inside final redacted pixels; buckets <10, 10-16, 16-32, 32-64, ≥64 px |
 | Leaked frames per GT track | frames of the GT track whose coverage < 95%; also max consecutive leaked run |
 | Leaked-track rate | GT tracks with ≥1 leaked frame / all GT tracks |
 | Flicker | uncovered runs inside a GT track's span, paired by GT track id (fixes PDT's cross-face pairing artefact) |
 | Burden | objects/min, P1+P2 queue items/min, redacted area / GT area |
 
-Targets (proposed; baselines PENDING proto-recall):
+Targets. **Per-frame detector recall is a ceiling of ~95% (≥10 px) on sharp, well-lit photos** (PRC [M]: P 94.6%, N 95.6%; <10 px 78%);
+video (blur, night) will be lower. Tracking, default-on, head boxes and operator miss-hunting must close the rest:
 | Stage | Target |
 |---|---|
-| Unattended `auto` plan | coverage recall ≥ 99% for faces ≥ 32 px, ≥ 97% for 16-32 px; plates ≥ 95% at width ≥ 20 px (TO P6); <16 px reported, not targeted |
-| Hybrid cadence vs every-frame tiles | no loss > 0.5 pt in any bucket, else hybrid is not default (ARCH §6) |
+| Detector, WIDER subset | ≥ PRC − 1 pt per bucket for the shipped profile (regression gate) |
+| Unattended `auto`, video GT (frame-level) | ≥ 99% for faces ≥ 64 px, ≥ 97% for 32-64, ≥ 93% for 16-32 [A: assumes tracking beats static recall]; <16 px reported only; plates ≥ 95% at width ≥ 20 px (TO P6) |
+| Staggered cadence vs `--thorough` | no loss > 0.5 pt in any bucket, else staggered is not default (ARCH §6) |
 | After operator review | **0 leaked frames** for faces ≥ 16 px and plates ≥ 20 px wide on the acceptance set |
 | Manual propagation (P11) | ≥ 95% of GT frames covered before first `track_lost`; drift < 10% of box size |
 
 ## V-B End-to-end leak tests on output videos (auditor emulation)
 
-1. **Different detectors, higher cost.** On every rendered output, run the validator set (ARCH §6/§15, PENDING proto-recall;
-   candidates: SCRFD-10G and/or RetinaFace-R50 if D1 allows, a person/head detector, YuNet with 2x-upscaled 320 px tiles at
-   score 0.2, Apple Vision text) on **every frame**. A hit < 90% inside a fill = finding.
+1. **Different detectors, higher cost.** On every output run the validator (ARCH §6: the *other* profile's face detector at 0.2,
+   full every frame + tiles every 2nd; for acceptance runs also `--thorough` RTMO heads). A hit < 90% inside a fill = finding.
 2. **Seeded leaks** (tests the test): from a good plan, disable 1 object, shrink one box by 8/16 px, delete 1/3/10 frames from a
    track, offset the plan by 1 frame. Target: re-detection or coverage catches 100% of seeds whose hidden region contains a GT
    face ≥ 16 px; misses are listed as residual risk.
@@ -121,15 +120,17 @@ Targets: ≤ 1 min/min sparse scenes, ≤ 3 min/min crowds [A]; baseline = same 
 
 ## V-I Residual-risk register
 
-Honest statement: **automatic detection cannot guarantee that every identifying pixel is found.** PDT [M] found 9 of 118 faces
-missed by every detector variant, and that GT was biased toward detectable faces. The design therefore relies on default-on
-redaction, fallbacks, operator miss-hunting and an output re-scan; the operator review is a required, not optional, step.
+Honest statement: **automatic detection cannot find every identifying pixel.** On WIDER the best ensemble misses ~5% of faces
+≥10 px and 22% under 10 px per frame (PRC [M]); misses are blur ~25%, dark ~15%, partial coverage ~20%, occlusion ~15%,
+posters/screens ~10%, turned away ~10% (PRC, by eye). Default-on, head boxes, tracking, miss-hunting and the output re-scan
+reduce this; operator review is required, and crowds of < 10 px faces need a region brush policy, not detection.
 
 | # | Residual risk | Why automation cannot close it | Operator must cover | Mitigation |
 |---|---|---|---|---|
-| RR1 | Faces < ~10 px, very dark, heavy motion blur | Below detector capability (PDT Q1) | Scan view on crowd/night segments | Head/person fallback (PENDING PRC) |
-| RR2 | Faces in reflections, screens, posters, photos | Not modelled (MF F4) | Scan view | Text/screen candidates (R-23) |
-| RR3 | Backs of heads, hair, tattoos, clothing, gait | Not "faces"; policy-dependent (D2) | Per policy | Fallback boxes |
+| RR1 | Faces < 10 px (22% missed), 10-16 px (14%) | Below detector resolution; pose models do not see small people (PRC) | Crowd tile review; brush crowds | Region brush; `sensitive` preset |
+| RR1b | Motion blur, dark/night faces | Largest miss classes (PRC); worse in video than WIDER | Scan night/fast segments | Head boxes, tracking, person-level head toggle |
+| RR2 | Faces in reflections, screens, posters, photos (~10% of misses) | Not modelled (MF F4, PRC) | Scan view | Brush; text/screen candidates (R-23) |
+| RR3 | Backs of heads, hair, tattoos, clothing, gait | Not "faces"; policy (D2) | Per policy | RTMO head boxes (cover many backs of heads, PRC by eye) |
 | RR4 | Plates: recall unmeasured; OSD text false positives | No footage (PDT Q2) | All plate segments until V-A done | V-A plate set, owner dashcam |
 | RR5 | Names, badges, documents, house numbers, burned-in OSD/location | No OCR policy in v1 (D7) | Visual check | R-22/R-23 |
 | RR6 | Speech, voices, background audio | Speech content not analysed in v1 | Audio decision per video | Drop by default (D6) |
