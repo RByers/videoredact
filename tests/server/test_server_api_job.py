@@ -344,7 +344,7 @@ def test_review_list_and_visit(fxc, fxw):
     rep["residuals"] = [{"n": 40, "box": [1.0, 2.0, 30.0, 40.0], "score": 0.91, "covered": 0.2}]
     atomic_write_json(job.verify_report, rep)
     items = fxc.get(f"/api/jobs/{FJ}/review").json()["items"]
-    assert [i["id"] for i in items] == ["res-40-0", "r1", "r2", "r3", "r4"]       # P0 first, then P1 by frame, P2, P3
+    assert [i["id"] for i in items] == ["res-40-1-2", "r1", "r2", "r3", "r4"]       # P0 first, then P1 by frame, P2, P3
     assert items[0]["prio"] == "P0" and items[0]["kind"] == "residual" and items[0]["box"] == [1.0, 2.0, 30.0, 40.0]
     assert all(i["visited"] is False and i["resolution"] is None for i in items)
     assert fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "nope"}).status_code == 404
@@ -359,9 +359,9 @@ def test_review_list_and_visit(fxc, fxw):
     assert st["resolved"]["r2"]["resolution"] == "accepted"
     ev = [json.loads(x) for x in job.audit.read_text().splitlines()]
     assert [e["args"]["item"] for e in ev if e["event"] == "review.visit"] == ["r1", "r2"] and audit_check(job.audit)[0]
-    r = fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-40-0", "resolution": "not_sensitive", "reason": "mannequin"})
+    r = fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-40-1-2", "resolution": "not_sensitive", "reason": "mannequin"})
     assert r.status_code == 200
-    assert read_json(job.review_state)["resolved"]["res-40-0"]["reason"] == "mannequin"
+    assert read_json(job.review_state)["resolved"]["res-40-1-2"]["reason"] == "mannequin"
     assert fxc.get(f"/api/jobs/{MJ}/review").json() == {"items": []}
 
 
@@ -417,7 +417,7 @@ def test_export_gate_blocks_on_failed_report_and_open_p0(fxc, fxw, fake_stages):
     atomic_write_json(job.verify_report, rep)
     r = fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")})
     assert r.status_code == 409 and "P0" in r.json()["detail"]
-    fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-3-0", "resolution": "not_sensitive"})
+    fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-3-1-1", "resolution": "not_sensitive"})
     assert fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")}).status_code == 200
 
 

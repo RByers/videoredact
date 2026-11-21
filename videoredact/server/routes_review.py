@@ -12,7 +12,9 @@ from ..common.paths import JobPaths
 from ..contracts import dump
 from ..contracts.api import ExportRequest, VisitRequest
 from ..contracts.models import ReviewDoc, ReviewState
+from ..export import check_gate
 from ..pipeline import QueueError, docs, queue
+from ..verify import residual_clusters
 from . import views
 from .core import NAME_RE, ApiError, Ctx, get_ctx
 from .routes_jobs import queue_error
@@ -37,16 +39,20 @@ def review_items(job: JobPaths) -> list[dict]:
         pass
     rep, cur = docs.verify_report(job)
     if rep is not None:
-        for k, r in enumerate(rep.residuals):
-            items.append({"id": f"res-{r.n}-{k}", "prio": "P0", "kind": "residual", "obj": None, "n0": r.n, "n1": r.n,
-                          "box": list(r.box), "note": f"validator hit score {r.score:.2f}, covered {r.covered:.0%}" +
+        # one P0 item per residual cluster, ids from verify.residual_item_id (the export gate's own ids)
+        for c in residual_clusters(rep.residuals):
+            items.append({"id": c["id"], "prio": "P0", "kind": "residual", "obj": None, "n0": c["n0"], "n1": c["n1"],
+                          "box": list(c["box"]), "members": c["members"],
+                          "note": f"validator hit score {c['score']:.2f} on {len(c['members'])} frame(s)" +
                           ("" if cur else " (older verify run)")})
     st = _state(job)
     for it in items:
-        it["visited"] = it["id"] in st.visited or it["id"] in st.resolved
-        it["resolution"] = st.resolved.get(it["id"], {}).get("resolution")
-        if it["id"] in st.resolved and st.resolved[it["id"]].get("reason"):
-            it["reason"] = st.resolved[it["id"]]["reason"]
+        ids = [it["id"], *it.get("members", [])]
+        hit = next((i for i in ids if i in st.resolved), None)
+        it["visited"] = hit is not None or any(i in st.visited for i in ids)
+        it["resolution"] = st.resolved[hit].get("resolution") if hit else None
+        if hit and st.resolved[hit].get("reason"):
+            it["reason"] = st.resolved[hit]["reason"]
     items.sort(key=lambda i: (PRIO[i["prio"]], i["n0"], i["id"]))
     return items
 
@@ -82,19 +88,12 @@ def get_verify(jid: str, ctx: Ctx = Depends(get_ctx)):
 
 # ------------------------------------------------------------------------------------------------ export
 def gate_problems(job: JobPaths) -> list[str]:
-    """What is already known to block an export (the export stage re-checks everything, incl. the source hash)."""
-    out: list[str] = []
+    """Pre-check with THE export gate (export.check_gate, re-run by the export stage). Only when a current verify
+    report exists; otherwise render/verify are queued as dependencies first and the stage itself applies the gate."""
     rep, cur = docs.verify_report(job)
-    if rep is not None and cur and rep.status == "fail":
-        out.append("verify report for the current render is FAIL")
-    items = review_items(job)
-    p0 = [i for i in items if i["prio"] == "P0" and not i["resolution"]]
-    if p0:
-        out.append(f"{len(p0)} open P0 review item(s)")
-    p1 = [i for i in items if i["prio"] == "P1" and not i["visited"]]
-    if p1:
-        out.append(f"{len(p1)} P1 review item(s) not visited")
-    return out
+    if rep is None or not cur:
+        return []
+    return check_gate(job)
 
 
 def export_args(ctx: Ctx, job: JobPaths, args: dict) -> dict:

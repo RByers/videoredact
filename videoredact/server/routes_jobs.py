@@ -185,6 +185,11 @@ def purge(jid: str, confirm: str = "", ctx: Ctx = Depends(get_ctx)):
         if busy:
             raise ApiError(409, "job_busy", f"stages {busy} are queued or running; cancel the job first")
         bid = doc.batch_id
+        try:
+            from ..render import forget_preview
+            forget_preview(job)          # close cached decoders / preview state before the files go away
+        except Exception:  # noqa: BLE001 - purge must not fail on cache cleanup
+            pass
         shutil.rmtree(job.root)
     if bid and batch_path(bid, ctx.work).exists():
         with file_lock(ctx.work / "batches" / f"{bid}.lock"):
