@@ -36,7 +36,7 @@ def non_redetect_clean(rep: VerifyReport) -> None:
     assert rep.status in ("pass", "warn")
 
 
-@pytest.mark.parametrize("name", ["rot90", "vfr", "hevc10", "meta", "bframes"])
+@pytest.mark.parametrize("name", ["rot90", "vfr", "hevc10", "hlg8", "meta", "bframes"])
 def test_clean_render_passes(builder, name):
     job = builder.build(name, audio={"mode": "keep", "mute": [[0.5, 0.9]]})
     rep = report(job)

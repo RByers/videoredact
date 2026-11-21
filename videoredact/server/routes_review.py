@@ -67,6 +67,8 @@ def visit(jid: str, req: VisitRequest, ctx: Ctx = Depends(get_ctx)):
     job = ctx.job(jid)
     if req.item_id not in {i["id"] for i in review_items(job)}:
         raise ApiError(404, "no_such_item", req.item_id)
+    if req.resolution == "not_sensitive" and not (req.reason or "").strip():
+        raise ApiError(422, "reason_required", "a non-empty reason is required to mark an item not sensitive")
     with file_lock(job.root / ".review.lock"):
         st = _state(job)
         st.visited[req.item_id] = now_iso()
@@ -98,7 +100,7 @@ def gate_problems(job: JobPaths) -> list[str]:
 
 def export_args(ctx: Ctx, job: JobPaths, args: dict) -> dict:
     """Validate/normalise export stage args (also used by POST /run with stages=["export"])."""
-    dest = ctx.safe_path(str(args.get("dest_dir", "")), must_exist=True)
+    dest = ctx.safe_dest(str(args.get("dest_dir", "")))
     if not dest.is_dir():
         raise ApiError(422, "bad_dest", "dest_dir is not a directory")
     if not os.access(dest, os.W_OK):

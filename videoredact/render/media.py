@@ -101,7 +101,8 @@ def target_bitrate(width: int, height: int, fps: float, src_bps: Optional[int]) 
 
 
 def choose_encoder(index: IndexDoc, quality: str, src_bitrate: Optional[int], use_vt: bool = True) -> EncSpec:
-    tenbit = index.bit_depth > 8 or index.hdr
+    # 10-bit only when the SOURCE is >8-bit: an 8-bit HLG/BT.2020 clip stays 8-bit (colour tags are carried over)
+    tenbit = index.bit_depth > 8
     fps = index.fps[0] / max(1, index.fps[1])
     if quality == "archival" or not use_vt:
         if tenbit:

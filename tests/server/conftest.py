@@ -90,6 +90,7 @@ def fxw(fx_work, tmp_path):
 def make_client(w: Path, dev: bool = False, token: str = TOKEN, cookies: bool = True) -> TestClient:
     app = create_app(w, token=token, dev=dev)
     app.state.ctx.volumes_root = w / "volumes"
+    app.state.ctx.extra_dest_roots = [w / "stick"]     # test stand-in for a mounted stick
     c = TestClient(app, base_url=BASE, raise_server_exceptions=False)
     if not dev and cookies:
         c.headers["X-VR-Token"] = token

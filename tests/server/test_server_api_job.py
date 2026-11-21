@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -418,7 +419,7 @@ def test_export_gate_blocks_on_failed_report_and_open_p0(fxc, fxw, fake_stages):
     atomic_write_json(job.verify_report, rep)
     r = fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")})
     assert r.status_code == 409 and "P0" in r.json()["detail"]
-    fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-3-1-1", "resolution": "not_sensitive"})
+    fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": "res-3-1-1", "resolution": "not_sensitive", "reason": "poster"})
     assert fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")}).status_code == 200
 
 
@@ -451,3 +452,16 @@ def test_concurrent_ops_one_winner(fxc):
         codes = sorted(ex.map(post, range(8)))
     assert codes == [200] + [409] * 7
     assert fxc.get(f"/api/jobs/{FJ}/plan").json()["rev"] == 1
+
+
+def test_not_sensitive_requires_reason(fxc):
+    iid = fxc.get(f"/api/jobs/{FJ}/review").json()["items"][0]["id"]
+    for body in ({}, {"reason": "  "}):
+        r = fxc.post(f"/api/jobs/{FJ}/review/visit", json={"item_id": iid, "resolution": "not_sensitive", **body})
+        assert r.status_code == 422
+
+
+def test_export_dest_must_be_volume(fxc, fxw):
+    home = str(Path.home())
+    assert fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": home}).status_code == 403
+    assert fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw)}).status_code == 403

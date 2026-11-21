@@ -36,15 +36,14 @@ class Ctx:
     # VIDEOREDACT_VOLUMES: a folder whose subfolders stand in for mounted sticks (demos / tests without hardware)
     volumes_root: Path = field(default_factory=lambda: Path(os.environ.get("VIDEOREDACT_VOLUMES") or "/Volumes"))
     extra_roots: list[Path] = field(default_factory=list)
+    extra_dest_roots: list[Path] = field(default_factory=list)   # test hook: additional export destinations
     reserved_ids: dict[str, int] = field(default_factory=dict)
     bench_thread: Optional[threading.Thread] = None
     bench_state: dict = field(default_factory=lambda: {"running": False, "fraction": 0.0, "msg": "", "done": True})
     follow_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     preview_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(2))
 
-    def allowed_roots(self) -> list[Path]:
-        """Places the API may read/write on behalf of the page: the mounted volumes, $HOME, the work root."""
-        roots = [self.volumes_root, Path.home(), self.work, *self.extra_roots]
+    def _real(self, roots) -> list[Path]:
         out = []
         for r in roots:
             try:
@@ -52,6 +51,21 @@ class Ctx:
             except OSError:
                 continue
         return out
+
+    def allowed_roots(self) -> list[Path]:
+        """Source roots the API may read: mounted volumes (/Volumes and the VIDEOREDACT_VOLUMES stand-in), the work
+        root and test-only extras. NOT $HOME."""
+        return self._real([Path("/Volumes"), self.volumes_root, self.work, *self.extra_roots])
+
+    def dest_roots(self) -> list[Path]:
+        """Export destinations: removable volumes only (/Volumes + VIDEOREDACT_VOLUMES folders)."""
+        return self._real([Path("/Volumes"), self.volumes_root, *self.extra_dest_roots])
+
+    def safe_dest(self, raw: str) -> Path:
+        real = self.safe_path(raw, must_exist=True)
+        if not any(real == r or real.is_relative_to(r) for r in self.dest_roots()):
+            raise ApiError(403, "path_not_allowed", "export destination must be a mounted volume")
+        return real
 
     def safe_path(self, raw: str, must_exist: bool = False) -> Path:
         """Resolve `raw` (absolute) and require it to lie under an allowed root (symlinks resolved, so `..` and

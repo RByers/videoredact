@@ -36,9 +36,13 @@ bin/redact serve                   # starts the web app + worker on 127.0.0.1 an
 - `VIDEOREDACT_WORK`: the work folder. Defaults to `~/RedactWork`. It needs roughly 3x the source size free.
 - `VIDEOREDACT_VOLUMES`: a folder whose subfolders stand in for mounted sticks, for demos and tests. Defaults to `/Volumes`.
 
+Path policy: the web API only reads sources under `/Volumes`, the `VIDEOREDACT_VOLUMES` folders and the work root (not `$HOME`), lists only video files and folders, and exports only to `/Volumes` or `VIDEOREDACT_VOLUMES` folders.
+
+Session token: the token is printed once, in the single launch URL line, and is not logged elsewhere. The launch URL is also visible in the launched browser's command line, so run the tool, and the browser it launches, on an air-gapped single-user machine.
+
 ### Overnight workflow (web app)
 1. **New batch**: pick the stick, then tick the videos. Settings:
-   - preset: fast / balanced / thorough
+   - preset: fast / balanced / thorough. **`balanced` is the default and is the right choice for anything with crowds.** `fast` is only for close-up or few-people footage: an audit found it leaves many small or distant faces (and occasionally a medium one at the edge) unredacted in crowd footage.
    - classes
    - threshold
    - pixelate or solid
@@ -96,7 +100,7 @@ It leaves out samples, work folders, prototypes and the dev venv. On the target 
   - ffmpeg `testsrc2`: 160
 
   Each one must be resolved by a person before export. You can redact it, or mark it "not sensitive" with a reason (an
-  in-browser `prompt()`). A clip with clean output, such as the 8 s talking-head test, passes with 0 residuals. A
+  reason typed inline; the server rejects `not_sensitive` without a non-empty reason). A clip with clean output, such as the 8 s talking-head test, passes with 0 residuals. A
   faster batch-review UI for residuals (contact sheet) is the most important missing piece.
 - **Fragmented head tracks.** The head fallback produces many short tracks: 24 objects on an 8 s single-person clip. Many review items are "track lost" for a face that a face track already covers.
 - **Crowds over-redact.** Crowd clips over-redact and generate hundreds of review items, about 450 per 8 s on a dense crowd. On the 10 s stage interview (balanced) the plan has 57 objects (15 face tracks, 42 audience/speaker head tracks) and 102 review items, of which only 6 are P1 (must be visited) and the rest are P2/P3 hints. Detect took 154 s, against a predicted ~135 s.
@@ -108,6 +112,10 @@ It leaves out samples, work folders, prototypes and the dev venv. On the target 
   - the `sandbox-exec` network-deny profile from ARCHITECTURE section 18
   - a `redact selftest` command (`install.sh` runs a smoke test instead)
 - **Experimental classes:** licence plates and text are experimental. Screens/monitors can only be redacted with manual regions.
+- **Fixed 32 px pixelation blocks.** Very large close-up faces (600+ px) keep about 18 cells across and may remain recognisable. Use the solid style or a larger block size for close-ups.
+- **Purge is a plain delete.** It does not securely overwrite; it relies on FileVault full-disk encryption.
+- **Checker findings must be triaged by a person.** Verify residuals and review items are hints from an automated checker, not a guarantee; a person must look at each one before export.
+- **`fast` preset misses small/distant faces** in crowds (see the preset note above).
 - **Local server only:** one machine, one user. The web app is a local tool, not a hosted service.
 
 ## Licences

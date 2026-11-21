@@ -60,6 +60,11 @@ def make_inputs(d: Path, which: set[str] | None = None) -> dict[str, Path]:
            "-c:v", "libx265", "-crf", "22", "-preset", "ultrafast", "-tag:v", "hvc1", "-x265-params", "log-level=error",
            "-c:a", "aac", "-shortest", str(d / "hevc10.mov"))
         out["hevc10"] = d / "hevc10.mov"
+    if want("hlg8"):           # 8-bit h264 yuv420p tagged HLG / BT.2020 (audit: used to be forced to Main10)
+        ff("-i", str(base), "-vf", "setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc",
+           "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p", "-color_trc", "arib-std-b67",
+           "-color_primaries", "bt2020", "-colorspace", "bt2020nc", "-c:a", "copy", str(d / "hlg8.mp4"))
+        out["hlg8"] = d / "hlg8.mp4"
     if want("meta"):           # metadata kitchen sink: location, make/model, title/artist, chapter, subtitle, 2nd audio,
         (d / "ch.txt").write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=Secret chapter\n")
         (d / "s.srt").write_text("1\n00:00:00,000 --> 00:00:02,000\nJohn Doe lives at 12 Main St\n")

@@ -98,6 +98,17 @@ def test_render_cache_and_force(builder):
     assert render(job, Settings(quality="archival")).stats.get("reused") is None
 
 
+def test_hlg_8bit_stays_8bit_encoder(builder):
+    """An 8-bit source tagged HLG/BT.2020 (hdr=True) must be encoded 8-bit, not Main10 (audit finding)."""
+    ix = read_model(builder.build("base", render=False).index, IndexDoc)
+    hlg8 = ix.model_copy(update={"hdr": True, "bit_depth": 8, "color": {"primaries": "bt2020", "trc": "arib-std-b67",
+                                                                         "space": "bt2020nc", "range": "tv"}})
+    for q, vt in (("standard", True), ("archival", False)):
+        s = media.choose_encoder(hlg8, q, None, vt)
+        assert not s.tenbit and "10" not in s.pix_fmt
+    assert media.choose_encoder(hlg8.model_copy(update={"bit_depth": 10}), "standard", None, True).tenbit
+
+
 def test_rotation_baked_no_matrix_and_hygiene(builder):
     job = builder.build("rot90")
     j = _probe(job.render_out)
@@ -136,6 +147,13 @@ def test_hevc10_preserved(builder):
     assert v["codec_name"] == "hevc" and v["pix_fmt"] == "yuv420p10le" and v["codec_tag_string"] == "hvc1"
     assert (v["color_primaries"], v["color_transfer"], v["color_space"]) == ("bt2020", "smpte2084", "bt2020nc")
     assert read_model(job.render_meta, RenderMeta).codec == "hevc_videotoolbox"
+
+
+def test_hlg8_stays_8bit_with_tags(builder):
+    job = builder.build("hlg8")
+    v = next(s for s in _probe(job.render_out)["streams"] if s["codec_type"] == "video")
+    assert v["pix_fmt"] == "yuv420p" and v["codec_name"] == "h264"
+    assert (v["color_primaries"], v["color_transfer"], v["color_space"]) == ("bt2020", "arib-std-b67", "bt2020nc")
 
 
 def test_fullrange_and_sar_preserved(builder):

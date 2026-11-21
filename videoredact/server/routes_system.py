@@ -98,7 +98,7 @@ def files(root: str, depth: int = Query(3, ge=1, le=8), ctx: Ctx = Depends(get_c
             if e.is_dir():
                 if level < depth and e.name not in SKIP_DIRS:
                     walk(Path(e.path), level + 1)
-            elif e.is_file():
+            elif e.is_file() and Path(e.name).suffix.lower() in VIDEO_EXTS:
                 try:
                     st = e.stat()
                 except OSError:

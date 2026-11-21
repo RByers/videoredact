@@ -96,7 +96,9 @@ export async function mount(root) {
     const dis = detOff();
     const preset = (id) => h("label", { class: "opt" + (settings.preset === id ? " on" : "") },
       h("input", { type: "radio", name: "preset", checked: settings.preset === id, disabled: dis, onchange: () => setS("preset", id) }),
-      h("b", {}, pre.presets[id].label), h("span", { class: "dim" }, pre.presets[id].description));
+      h("b", {}, pre.presets[id].label), h("span", { class: "dim" }, pre.presets[id].description),
+      id === "fast" ? h("span", { class: "warn small" }, " For close-up / few-people footage only: it misses small or distant faces (audited on crowd footage). ") : "",
+      id === "balanced" ? h("span", { class: "dim small" }, " Default: use this for anything with crowds.") : "");
     const headFb = settings.classes.face.head_fallback;
     const headEff = headFb === null || headFb === undefined ? pre.presets[settings.preset].head_fallback_default : headFb;
     settingsBox.append(

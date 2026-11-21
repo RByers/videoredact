@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import shutil
 import time
 
@@ -171,8 +172,8 @@ def test_volumes_and_files(work):
     assert vols[-1]["path"] == str(work)
     ents = c.get("/api/files", params={"root": vols[0]["path"], "depth": 3}).json()
     rels = {e["rel"]: e for e in ents}
-    assert set(rels) == {"DCIM/100/clip1.mp4", "notes.txt"}            # hidden, ._*, too deep: skipped
-    assert rels["DCIM/100/clip1.mp4"]["video"] is True and rels["notes.txt"]["video"] is False
+    assert set(rels) == {"DCIM/100/clip1.mp4"}            # hidden, ._*, too deep, non-video: skipped
+    assert rels["DCIM/100/clip1.mp4"]["video"] is True
     assert rels["DCIM/100/clip1.mp4"]["size"] == 100 and rels["DCIM/100/clip1.mp4"]["path"].startswith(vols[0]["path"])
     deep = c.get("/api/files", params={"root": vols[0]["path"], "depth": 5}).json()
     assert "deep/a/b/c/far.mp4" in {e["rel"] for e in deep}
@@ -544,3 +545,10 @@ def test_real_worker_progress_is_written_during_stage(work, fake_stages):
     t.join(30)
     assert seen and seen["state"] == "running" and 0 < seen["fraction"] < 1 and seen["msg"].startswith("ingest")
     assert c.get(f"/api/jobs/{jid}").json()["progress"]["stage"] == "plan"       # last stage wrote final doc
+
+
+def test_home_not_browsable(work):
+    c = make_client(work)
+    home = str(Path.home())
+    assert c.get("/api/files", params={"root": home}).status_code == 403
+    assert c.post("/api/probe", json={"paths": [home + "/x.mp4"]}).status_code == 403
