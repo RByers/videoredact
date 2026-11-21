@@ -118,7 +118,7 @@ class RTMOHead(Detector):
         if views != ("full",) and out:
             k = nms([d[:4] for d in out], [d[4] for d in out], 0.5, ios_thr=0.8)
             out = [out[i] for i in k]
-        return [[max(0.0, d[0]), max(0.0, d[1]), min(float(w), d[2]), min(float(h), d[3]), d[4], d[5]]
+        return [[max(0.0, float(d[0])), max(0.0, float(d[1])), min(float(w), float(d[2])), min(float(h), float(d[3])), float(d[4]), d[5]]
                 for d in out if d[2] - d[0] >= 2 and d[3] - d[1] >= 2]
 
 

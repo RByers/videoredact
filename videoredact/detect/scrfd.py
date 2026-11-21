@@ -124,7 +124,7 @@ class SCRFD(Detector):
             crop = pad
         b, s = self.run_blob(to_blob(crop))
         return [[x0 + bb[0] / up, y0 + bb[1] / up, x0 + bb[2] / up, y0 + bb[3] / up, float(sc), "face"]
-                for bb, sc in zip(b, s)]
+                for bb, sc in zip(b.tolist(), s.tolist())]
 
     def detect(self, bgr: np.ndarray, views: tuple[str, ...] = ("full",), cache=None, subsets=None) -> list[list]:
         """views: full / tiles / up2. subsets: {view: [tile rects]} to run only some tiles (staggered cadence)."""
@@ -143,7 +143,7 @@ class SCRFD(Detector):
             self.timing.setdefault(v, []).append(time.perf_counter() - t0)
         h, w = bgr.shape[:2]
         merged = merge_dets(dets) if views != ("full",) else dets
-        return [[max(0.0, d[0]), max(0.0, d[1]), min(float(w), d[2]), min(float(h), d[3]), d[4], d[5]]
+        return [[max(0.0, float(d[0])), max(0.0, float(d[1])), min(float(w), float(d[2])), min(float(h), float(d[3])), float(d[4]), d[5]]
                 for d in merged if d[2] - d[0] >= 2 and d[3] - d[1] >= 2]
 
     def close(self) -> None:

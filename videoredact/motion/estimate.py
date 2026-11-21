@@ -85,23 +85,45 @@ def hist_dist(a: np.ndarray, b: np.ndarray) -> float:
     return float(cv2.compareHist(a, b, cv2.HISTCMP_BHATTACHARYYA))
 
 
+def residual(prev: np.ndarray, curr: np.ndarray, T: tuple) -> float:
+    """Mean absolute grey difference between prev warped by T and curr (border excluded): small when the motion
+    model explains the change, large at a cut even if both shots have similar colour histograms."""
+    h, w = prev.shape[:2]
+    M = np.array([[T[0], T[1], T[2]], [T[3], T[4], T[5]]], np.float32)
+    wp = cv2.warpAffine(prev, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=0)
+    valid = cv2.warpAffine(np.full_like(prev, 255), M, (w, h), flags=cv2.INTER_NEAREST, borderValue=0) > 0
+    mh, mw = h // 10, w // 10
+    valid[:mh], valid[-mh:], valid[:, :mw], valid[:, -mw:] = False, False, False, False
+    if valid.sum() < 0.2 * h * w:
+        return 255.0
+    return float(np.abs(wp.astype(np.int16) - curr.astype(np.int16))[valid].mean())
+
+
 @dataclass
 class CutDetector:
-    """Stateful: feed (hist distance, motion conf) per frame; returns True when frame starts a new shot."""
-    hard: float = 0.55             # distance that is a cut on its own (if well above the recent baseline)
+    """Stateful: feed (hist distance, motion conf, motion residual) per frame; returns True when the frame starts
+    a new shot. Two cues, each relative to the recent baseline (flashes, fast pans and noisy footage raise it):
+    colour-histogram change, and an unexplained appearance change (motion model failed + large residual)."""
+    hard: float = 0.55             # histogram distance that is a cut on its own
     soft: float = 0.30             # borderline distance: a cut only if the motion model also failed
+    res_thr: float = 28.0          # grey levels: residual that, with a failed motion model, is a cut
     min_gap: int = 4               # frames; no two cuts closer than this (flash / fade protection)
     recent: deque = field(default_factory=lambda: deque(maxlen=15))
+    recent_r: deque = field(default_factory=lambda: deque(maxlen=15))
     last_cut: int = -1000
 
-    def update(self, n: int, d: float, conf: float) -> bool:
+    def update(self, n: int, d: float, conf: float, r: float = 0.0) -> bool:
         base = float(np.median(self.recent)) if len(self.recent) >= 3 else 0.0
-        rel_ok = d > max(2.5 * base, base + 0.2)
-        cut = rel_ok and (d >= self.hard or (d >= self.soft and conf < 0.3)) and n - self.last_cut >= self.min_gap
+        base_r = float(np.median(self.recent_r)) if len(self.recent_r) >= 3 else 0.0
+        hist_cut = d > max(2.5 * base, base + 0.2) and (d >= self.hard or (d >= self.soft and conf < 0.3))
+        res_cut = conf < 0.3 and r > max(self.res_thr, 2.5 * base_r)
+        cut = (hist_cut or res_cut) and n - self.last_cut >= self.min_gap
         self.recent.append(d)
+        self.recent_r.append(min(r, 255.0))
         if cut:
             self.last_cut = n
             self.recent.clear()
+            self.recent_r.clear()
         return cut
 
 

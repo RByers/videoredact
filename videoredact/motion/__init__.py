@@ -13,7 +13,7 @@ from ..common.paths import JobPaths
 from ..common.progress import CancelToken, IntegrityError, ProgressFn, StageResult, check_cancel, null_progress
 from ..common.video import iter_frames
 from ..contracts.models import IndexDoc, MotionDoc, Settings
-from .estimate import IDENT, CutDetector, estimate_pair, hist_dist, hs_hist, to_full_res
+from .estimate import IDENT, CutDetector, estimate_pair, hist_dist, hs_hist, residual, to_full_res
 
 ANALYSIS_LONG_SIDE = 480
 
@@ -46,7 +46,8 @@ def analyse_frames(frames, s: float, progress=None, cancel=None, total: int = 0)
         if prev_g is not None:
             pr = estimate_pair(prev_g, g)
             d = hist_dist(prev_h, hh)
-            if cutdet.update(n, d, pr.conf):
+            r = residual(prev_g, g, pr.T) if pr.conf < 0.3 else 0.0
+            if cutdet.update(n, d, pr.conf, r):
                 cuts.append(n)
                 T.append(IDENT), conf.append(0.0), mag.append(0.0)
             else:

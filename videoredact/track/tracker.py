@@ -56,6 +56,17 @@ class Camera:
         return np.array([x0, y0, x1, y1])
 
 
+def _translation(d: np.ndarray) -> np.ndarray:
+    """Box delta -> pure translation of the centre [dx, dy, dx, dy]."""
+    dx, dy = (d[0] + d[2]) / 2, (d[1] + d[3]) / 2
+    return np.array([dx, dy, dx, dy])
+
+
+def _size_ok(a: np.ndarray, b: np.ndarray, r: float = 1.8) -> bool:
+    sa, sb = max(a[2] - a[0], a[3] - a[1], 1e-6), max(b[2] - b[0], b[3] - b[1], 1e-6)
+    return 1 / r <= sb / sa <= r
+
+
 def _predict(t: Trk, n: int, cam: Camera) -> np.ndarray:
     b = cam.carry(t.obs[t.last_n][0], t.last_n, n)
     return b + t.vel * (n - t.last_n)
@@ -64,7 +75,7 @@ def _predict(t: Trk, n: int, cam: Camera) -> np.ndarray:
 def _update(t: Trk, n: int, box: np.ndarray, score: float, cam: Camera) -> None:
     dt = max(1, n - t.last_n)
     carried = cam.carry(t.obs[t.last_n][0], t.last_n, n)
-    dv = (box - carried) / dt
+    dv = _translation(box - carried) / dt         # residual centre velocity only (no size extrapolation)
     size = max(box[2] - box[0], box[3] - box[1], 1.0)
     dv = np.clip(dv, -0.5 * size, 0.5 * size)
     t.vel = 0.6 * t.vel + 0.4 * dv if len(t.obs) > 1 else dv
@@ -78,6 +89,11 @@ def _associate(tracks: list[Trk], dets: list, n: int, thr: float, scale: float, 
     pb = [scale_box(_predict(t, n, cam), scale) for t in tracks]
     db = [scale_box(d[0], scale) for d in dets]
     m = iou_matrix(pb, db)
+    for i, t in enumerate(tracks):                  # gate: a face does not change size 2x between detections
+        last = t.obs[t.last_n][0]
+        for j, d in enumerate(dets):
+            if m[i, j] > 0 and not _size_ok(last, d[0]):
+                m[i, j] = 0.0
     r, c = linear_sum_assignment(-m)
     matches = [(i, j) for i, j in zip(r, c) if m[i, j] >= thr]
     mi, mj = {i for i, _ in matches}, {j for _, j in matches}
@@ -175,7 +191,7 @@ def _end_velocity(t: Trk, at_end: bool, k: int = 5) -> np.ndarray:
     seq = ns[-k:] if at_end else ns[:k]
     if len(seq) < 2:
         return np.zeros(4)
-    return (t.obs[seq[-1]][0] - t.obs[seq[0]][0]) / max(1, seq[-1] - seq[0])
+    return _translation(t.obs[seq[-1]][0] - t.obs[seq[0]][0]) / max(1, seq[-1] - seq[0])
 
 
 def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple[list[Trk], int]:
@@ -225,17 +241,17 @@ def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple
     return [t for t in tracks if t.id not in parent], len(parent)
 
 
-def compact(keys: list[list], tol_frac: float) -> list[list]:
+def compact(keys: list[list], tol_frac: float, min_px: float = 1.0) -> list[list]:
     """Drop det keys whose box is reproduced by linear interpolation between the kept neighbours within
     max(1 px, tol_frac x box size). Keys adjacent to gaps and non-det keys are always kept."""
-    if len(keys) <= 2 or tol_frac <= 0:
+    if len(keys) <= 2:
         return keys
     def fits(i: int, j: int) -> bool:
         a, b = keys[i], keys[j]
         for m in range(i + 1, j):
             k = keys[m]
             t = (k[0] - a[0]) / (b[0] - a[0])
-            tol = max(1.0, tol_frac * max(k[3] - k[1], k[4] - k[2]))
+            tol = max(min_px, tol_frac * max(k[3] - k[1], k[4] - k[2]))
             if any(abs(a[c] + t * (b[c] - a[c]) - k[c]) > tol for c in range(1, 5)):
                 return False
         return True
@@ -271,7 +287,12 @@ def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps:
     pad = max(0, int(round(p["pad_s"] * fps)))
 
     def padded(box: np.ndarray, v: np.ndarray, d: int) -> list[float]:
-        b = box + v * d
+        """Union of the held box and the box moved by the (clamped) end velocity, grown with the distance: covers
+        both 'stopped' and 'kept moving' without trusting a noisy extrapolation."""
+        w0, h0 = box[2] - box[0], box[3] - box[1]
+        vmax = 0.1 * max(w0, h0)
+        moved = box + np.clip(v, -vmax, vmax) * d
+        b = np.array([min(box[0], moved[0]), min(box[1], moved[1]), max(box[2], moved[2]), max(box[3], moved[3])])
         w, h = b[2] - b[0], b[3] - b[1]
         g = p["pad_grow"] * (d / max(pad, 1))
         b = np.array([b[0] - g * w / 2, b[1] - g * h / 2, b[2] + g * w / 2, b[3] + g * h / 2])
