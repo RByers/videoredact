@@ -1,0 +1,12 @@
+# Top-level dependencies (lean). Pinned transitive set lives in ../requirements.txt
+av
+# contrib is needed for the CSRT tracker; headless = no GUI libs. Do NOT also install opencv-python.
+opencv-contrib-python-headless
+numpy
+onnxruntime
+fastapi
+uvicorn
+scipy
+pyobjc-framework-Vision
+pyobjc-framework-Quartz
+pytest
