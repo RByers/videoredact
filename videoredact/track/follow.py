@@ -51,9 +51,9 @@ def lk_step(prev: np.ndarray, curr: np.ndarray, box: np.ndarray) -> tuple[Option
     p1, st, _ = cv2.calcOpticalFlowPyrLK(prev, curr, p0, None, **lk)
     p0r, st2, _ = cv2.calcOpticalFlowPyrLK(curr, prev, p1, None, **lk)
     fb = np.linalg.norm((p0 - p0r).reshape(-1, 2), axis=1)
-    good = (st.reshape(-1) == 1) & (st2.reshape(-1) == 1) & (fb < 1.0)
+    good = (st.reshape(-1) == 1) & (st2.reshape(-1) == 1) & (fb < 1.5)
     conf = float(good.sum()) / len(p0)
-    if good.sum() < 4 or conf < 0.3:
+    if good.sum() < 4 or conf < 0.25:
         return None, conf
     a, b = p0.reshape(-1, 2)[good], p1.reshape(-1, 2)[good]
     d = np.median(b - a, axis=0)
@@ -72,6 +72,32 @@ def lk_step(prev: np.ndarray, curr: np.ndarray, box: np.ndarray) -> tuple[Option
     if nb[2] <= 0 or nb[3] <= 0 or nb[0] >= w or nb[1] >= h:
         return None, conf
     return nb, conf
+
+
+def csrt_step(prev: np.ndarray, curr: np.ndarray, box: np.ndarray) -> Optional[np.ndarray]:
+    """Fallback for low-texture / dark boxes where LK has too few corners: one CSRT init + update."""
+    try:
+        tr = cv2.TrackerCSRT_create() if hasattr(cv2, "TrackerCSRT_create") else cv2.legacy.TrackerCSRT_create()
+    except (AttributeError, cv2.error):
+        return None
+    h, w = prev.shape[:2]
+    x0, y0 = max(0, int(box[0])), max(0, int(box[1]))
+    bw, bh = int(min(w, box[2]) - x0), int(min(h, box[3]) - y0)
+    if bw < 4 or bh < 4:
+        return None
+    try:
+        tr.init(cv2.cvtColor(prev, cv2.COLOR_GRAY2BGR), (x0, y0, bw, bh))
+        ok, r = tr.update(cv2.cvtColor(curr, cv2.COLOR_GRAY2BGR))
+    except cv2.error:
+        return None
+    if not ok:
+        return None
+    cx, cy = r[0] + r[2] / 2, r[1] + r[3] / 2
+    ocx, ocy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    if np.hypot(cx - ocx, cy - ocy) > 0.5 * max(box[2] - box[0], box[3] - box[1]):
+        return None
+    hw, hh = (box[2] - box[0]) / 2, (box[3] - box[1]) / 2       # keep the operator's box size
+    return np.array([cx - hw, cy - hh, cx + hw, cy + hh])
 
 
 def _detections(job: JobPaths, frames: range) -> dict[int, list]:
@@ -107,6 +133,10 @@ def _snap(box: np.ndarray, dets: list) -> np.ndarray:
 def follow(job: JobPaths, n: int, box, direction: str = "both", max_s: float = 10.0,
            progress: ProgressFn = null_progress, cancel: CancelToken | None = None):
     index = read_model(job.index, IndexDoc)
+    if not 0 <= n < index.n_frames:
+        raise ValueError(f"frame {n} outside 0..{index.n_frames - 1}")
+    if not (box[2] > box[0] and box[3] > box[1]):
+        raise ValueError("empty box")
     fps = index.fps[0] / index.fps[1] if index.fps[1] else 30.0
     cuts = read_json(job.motion)["cuts"] if job.motion.exists() else []
     s0, s1 = shot_bounds(n, index.n_frames, cuts)
@@ -141,6 +171,8 @@ def follow(job: JobPaths, n: int, box, direction: str = "both", max_s: float = 1
                 prev = g
                 continue
             nb, _ = lk_step(prev, g, cur)
+            if nb is None:
+                nb = csrt_step(prev, g, cur)
             if nb is None:
                 lost.append(m)
                 stopped[key] = "lost"
