@@ -72,7 +72,11 @@ def test_run_stage_bookkeeping(fixture_job):
     job = create_job(fixture_job.source(), Settings())
     with pytest.raises(StageError):
         run_stage(job, "detect")
-    with pytest.raises(NotImplementedError):
+    from videoredact.pipeline import registry
+
+    def boom(*a, **k):
+        raise NotImplementedError("forced failure")
+    with registry.override(ingest=boom), pytest.raises(NotImplementedError):
         run_stage(job, "ingest")
     d = load_job(job)
     assert d.stages["ingest"].state == "failed" and "NotImplementedError" in d.stages["ingest"].error

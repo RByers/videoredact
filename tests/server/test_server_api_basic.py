@@ -146,10 +146,10 @@ def test_health_licenses_presets(work):
     assert {c_["id"] for c_ in p["classes"]} >= {"face", "plate", "text"}
 
 
-def test_hygiene_uses_registry_and_501_until_implemented(work):
+def test_hygiene_uses_registry_real_impl(work):
     c = make_client(work)
     r = c.get("/api/hygiene")
-    assert r.status_code == 501 and r.json()["error"] == "not_implemented"
+    assert r.status_code == 200 and isinstance(r.json()["checks"], list)          # real export.hygiene_audit
     with registry.override(hygiene_audit=lambda w: {"checks": [{"id": "x", "status": "pass", "detail": str(w == work)}]}):
         assert c.get("/api/hygiene").json() == {"checks": [{"id": "x", "status": "pass", "detail": "True"}]}
 

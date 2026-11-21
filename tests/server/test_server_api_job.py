@@ -245,7 +245,7 @@ def decode(buf: bytes):
 
 
 def test_frame_png(fxc):
-    assert fxc.get(f"/api/jobs/{FJ}/frame/5.png").status_code == 501                 # real stub until merged
+    assert fxc.get(f"/api/jobs/{FJ}/frame/5.png").status_code == 200                 # real render.preview_frame
     seen = []
 
     def spy(job, n, mode):
