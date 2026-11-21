@@ -1,9 +1,26 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>videoredact</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'"></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>videoredact</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
 <body>
-<p>videoredact web app placeholder (WS-WEB builds the batch setup, queue dashboard, review and licences screens here;
-vanilla ES modules, no build step, no CDN). NON-COMMERCIAL DEMO.</p>
+<header id="top">
+  <span class="brand">videoredact</span>
+  <nav>
+    <a href="#/setup" data-nav="setup">New batch</a>
+    <a href="#/queue" data-nav="queue">Queue</a>
+    <a href="#/licenses" data-nav="licenses">Licences</a>
+  </nav>
+  <span class="grow"></span>
+  <span id="worker" class="pill" title="Background worker">worker ?</span>
+  <span id="live" class="pill" title="Live updates">live ?</span>
+  <a class="nc" href="#/licenses" title="See Licences">NON-COMMERCIAL DEMO</a>
+</header>
+<main id="view"></main>
+<noscript>This app needs JavaScript.</noscript>
+<script type="module" src="/static/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,189 @@
+// Batch setup: source volume + files with probe info, settings, live time / finish-time prediction, start batch.
+import { api } from "./api.js";
+import { h, clear, debounce, fmtDur, fmtClock, fmtBytes, toast } from "./util.js";
+
+const LS = "vr.setup.v1";
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem(LS) || "null"); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem(LS, JSON.stringify(v)); } catch (e) { /* private mode */ } },
+};
+const baseName = p => p.split("/").pop();
+
+export async function mount(root) {
+  const [pre, vols, hyg] = await Promise.all([api.presets(), api.volumes(), api.hygiene().catch(() => null)]);
+  let settings = structuredClone(pre.defaults);
+  const saved = store.get();
+  if (saved && saved.settings) settings = { ...settings, ...saved.settings, schema: pre.defaults.schema };
+  for (const k of ["face", "plate", "text"]) settings.classes[k] = { ...(pre.defaults.classes[k] || { enabled: false }), ...(settings.classes[k] || {}) };
+
+  const st = { vol: null, files: [], probes: {}, selected: new Set(), est: null, estErr: null, busy: false };
+  let alive = true;
+  const volSel = h("select", { id: "vol" }, vols.map(v => h("option", { value: v.path }, `${v.name}  ${v.path}  (${fmtBytes(v.free_bytes)} free)${v.removable ? "" : " - not a drive"}`)));
+  const filesBox = h("div", { class: "files" });
+  const settingsBox = h("div", { class: "settings" });
+  const predBox = h("div", { class: "pred" });
+  const startBtn = h("button", { class: "primary big", onclick: start }, "Start batch");
+  const nameIn = h("input", { type: "text", placeholder: "Batch name (optional)", value: "", class: "grow" });
+
+  root.append(h("div", { class: "page setup" },
+    h("section", { class: "col-files" },
+      h("h2", {}, "1. Source"),
+      h("div", { class: "row" }, h("label", { for: "vol" }, "Volume"), volSel, h("button", { onclick: () => loadFiles() }, "Rescan")),
+      filesBox),
+    h("section", { class: "col-settings" }, h("h2", {}, "2. Settings"), settingsBox),
+    h("footer", { class: "predbar" },
+      predBox,
+      h("div", { class: "row" }, nameIn, startBtn))));
+
+  // ---------------------------------------------------------------- files
+  async function loadFiles() {
+    st.vol = volSel.value;
+    clear(filesBox).append(h("p", { class: "dim" }, "Scanning..."));
+    try { st.files = (await api.files(st.vol, 3)).filter(f => f.video); } catch (e) { st.files = []; toast("Could not list files: " + e.message, "err"); }
+    const prevSel = saved && saved.vol === st.vol ? new Set(saved.selected || []) : new Set();
+    st.selected = new Set(st.files.map(f => f.path).filter(p => prevSel.has(p)));
+    st.probes = {};
+    renderFiles();
+    if (st.files.length) {
+      try { for (const p of await api.probe(st.files.map(f => f.path))) st.probes[p.path] = p; } catch (e) { toast("Probe failed: " + e.message, "err"); }
+    }
+    renderFiles();
+    scheduleEstimate();
+  }
+  function renderFiles() {
+    clear(filesBox);
+    if (!st.files.length) { filesBox.append(h("p", { class: "dim" }, "No video files found on this volume.")); return; }
+    const all = st.files.every(f => st.selected.has(f.path));
+    const estOf = {};
+    if (st.est) for (const f of st.est.files) estOf[f.path] = f;
+    filesBox.append(h("div", { class: "frow head" },
+      h("input", { type: "checkbox", checked: all, title: "Select all", onchange: e => { st.selected = e.target.checked ? new Set(st.files.map(f => f.path)) : new Set(); renderFiles(); scheduleEstimate(); } }),
+      h("span", { class: "grow" }, `${st.files.length} video files, ${st.selected.size} selected`),
+      h("span", { class: "c-dur" }, "Duration"), h("span", { class: "c-res" }, "Resolution"), h("span", { class: "c-size" }, "Size"), h("span", { class: "c-est" }, "Processing")));
+    for (const f of st.files) {
+      const p = st.probes[f.path];
+      const bad = p && !p.ok;
+      const e = estOf[f.path];
+      filesBox.append(h("label", { class: "frow" + (bad ? " bad" : "") + (st.selected.has(f.path) ? " sel" : "") },
+        h("input", { type: "checkbox", checked: st.selected.has(f.path), disabled: bad, onchange: ev => { ev.target.checked ? st.selected.add(f.path) : st.selected.delete(f.path); renderFiles(); scheduleEstimate(); } }),
+        h("span", { class: "grow fname", title: f.path }, f.rel),
+        bad ? h("span", { class: "err-t", title: p.error }, "unreadable: " + (p.error || "")) : [
+          h("span", { class: "c-dur" }, p ? fmtDur(p.duration_s) : "..."),
+          h("span", { class: "c-res" }, p ? `${p.width}x${p.height} @${(+p.fps).toFixed(p.fps % 1 ? 2 : 0)}` : ""),
+          h("span", { class: "c-size" }, fmtBytes(f.size)),
+          h("span", { class: "c-est" }, e && st.selected.has(f.path) ? fmtDur(e.total_s) : "")]));
+    }
+  }
+  volSel.addEventListener("change", () => loadFiles());
+
+  // ---------------------------------------------------------------- settings
+  const detOff = () => !settings.detect.enabled;
+  function setS(path, v) {
+    const keys = path.split(".");
+    let o = settings;
+    for (const k of keys.slice(0, -1)) o = o[k];
+    o[keys.at(-1)] = v;
+    store.set({ vol: st.vol, selected: [...st.selected], settings });
+    renderSettings();
+    scheduleEstimate();
+  }
+  function renderSettings() {
+    clear(settingsBox);
+    const cat = pre.classes;
+    const dis = detOff();
+    const preset = (id) => h("label", { class: "opt" + (settings.preset === id ? " on" : "") },
+      h("input", { type: "radio", name: "preset", checked: settings.preset === id, disabled: dis, onchange: () => setS("preset", id) }),
+      h("b", {}, pre.presets[id].label), h("span", { class: "dim" }, pre.presets[id].description));
+    const headFb = settings.classes.face.head_fallback;
+    const headEff = headFb === null || headFb === undefined ? pre.presets[settings.preset].head_fallback_default : headFb;
+    settingsBox.append(
+      h("div", { class: "group" }, h("h3", {}, "Skip automatic stages"),
+        h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !settings.detect.enabled, onchange: e => setS("detect.enabled", !e.target.checked) }),
+          h("span", {}, h("b", {}, "Skip object detection"), h("span", { class: "dim" }, " - fully manual: ingest + empty plan, then straight to review"))),
+        h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !settings.motion.enabled, onchange: e => setS("motion.enabled", !e.target.checked) }),
+          h("span", {}, h("b", {}, "Skip motion analysis"), h("span", { class: "dim" }, " - no follow-scene regions, no motion margin")))),
+      h("div", { class: "group" + (dis ? " off" : "") }, h("h3", {}, "Speed / quality"), ["fast", "balanced", "thorough"].map(preset)),
+      h("div", { class: "group" + (dis ? " off" : "") }, h("h3", {}, "What to redact"),
+        cat.map(c => {
+          const inSettings = settings.classes[c.id] !== undefined && !c.manual_only;
+          return h("label", { class: "chk" },
+            h("input", { type: "checkbox", disabled: dis || c.manual_only, checked: inSettings && settings.classes[c.id].enabled, onchange: e => setS(`classes.${c.id}.enabled`, e.target.checked) }),
+            h("span", {}, h("b", {}, c.label),
+              c.experimental ? h("span", { class: "badge warn", title: "recall not validated; review carefully" }, "experimental") : null,
+              c.manual_only ? h("span", { class: "badge", title: "draw with the region brush in review" }, "manual region only") : null,
+              h("span", { class: "dim" }, c.default ? "" : "")));
+        }),
+        h("label", { class: "chk sub" }, h("input", { type: "checkbox", disabled: dis || !settings.classes.face.enabled, checked: headEff, onchange: e => setS("classes.face.head_fallback", e.target.checked) }),
+          h("span", {}, "Also catch heads (turned-away / occluded faces)", h("span", { class: "dim" }, headFb == null ? " - preset default" : ""))),
+        h("div", { class: "row" }, h("label", {}, "Face threshold ", h("b", { id: "thrv" }, settings.threshold.toFixed(2))),
+          h("input", { type: "range", min: 0.05, max: 0.95, step: 0.05, value: settings.threshold, disabled: dis, class: "grow", oninput: e => { settings.threshold = +e.target.value; $thr(); }, onchange: e => setS("threshold", +e.target.value) }),
+          h("span", { class: "dim" }, "lower = more boxes to review"))),
+      h("div", { class: "group" }, h("h3", {}, "Redaction style"),
+        h("div", { class: "row" },
+          h("label", { class: "opt inline" + (settings.style === "pixelate" ? " on" : "") }, h("input", { type: "radio", name: "style", checked: settings.style === "pixelate", onchange: () => setS("style", "pixelate") }), "Pixelate"),
+          h("label", { class: "opt inline" + (settings.style === "solid" ? " on" : "") }, h("input", { type: "radio", name: "style", checked: settings.style === "solid", onchange: () => setS("style", "solid") }), "Solid black"),
+          h("label", {}, "Block size"), h("input", { type: "number", min: 4, max: 256, value: settings.block_px, disabled: settings.style === "solid", class: "num", onchange: e => setS("block_px", Math.max(4, Math.min(256, +e.target.value || 32))) }), h("span", { class: "dim" }, "px")),
+        h("div", { class: "row" }, h("label", {}, "Buffer around boxes ", h("b", { id: "bufv" }, Math.round(settings.margin_scale * 100) + "%")),
+          h("input", { type: "range", min: 0, max: 3, step: 0.1, value: settings.margin_scale, class: "grow", oninput: e => { settings.margin_scale = +e.target.value; $buf(); }, onchange: e => setS("margin_scale", +e.target.value) }))),
+      h("div", { class: "group" }, h("h3", {}, "Audio and output"),
+        h("div", { class: "row" },
+          h("label", { class: "opt inline" + (settings.audio === "keep" ? " on" : "") }, h("input", { type: "radio", name: "audio", checked: settings.audio === "keep", onchange: () => setS("audio", "keep") }), "Keep audio"),
+          h("label", { class: "opt inline" + (settings.audio === "drop" ? " on" : "") }, h("input", { type: "radio", name: "audio", checked: settings.audio === "drop", onchange: () => setS("audio", "drop") }), "Drop audio"),
+          h("span", { class: "dim" }, "mute ranges can be set per video in review")),
+        h("div", { class: "row" }, h("label", {}, "Encoder quality"),
+          h("select", { onchange: e => setS("quality", e.target.value) }, ["standard", "archival"].map(q => h("option", { value: q, selected: settings.quality === q }, q === "standard" ? "standard (VideoToolbox, fast)" : "archival (software, slow)"))))),
+      hyg && hyg.findings && hyg.findings.length ? h("div", { class: "panel warnbox" }, h("b", {}, "Hygiene warnings"), hyg.findings.map(f => h("div", {}, f.detail || JSON.stringify(f)))) : null);
+  }
+  const $thr = () => { const e = settingsBox.querySelector("#thrv"); if (e) e.textContent = settings.threshold.toFixed(2); };
+  const $buf = () => { const e = settingsBox.querySelector("#bufv"); if (e) e.textContent = Math.round(settings.margin_scale * 100) + "%"; };
+
+  // ---------------------------------------------------------------- prediction
+  let seq = 0;
+  const scheduleEstimate = debounce(async () => {
+    const paths = [...st.selected].filter(p => !(st.probes[p] && !st.probes[p].ok));
+    store.set({ vol: st.vol, selected: [...st.selected], settings });
+    const my = ++seq;
+    if (!paths.length) { st.est = null; st.estErr = null; renderPred(); renderFiles(); return; }
+    st.busy = true; renderPred();
+    try {
+      const est = await api.estimate(paths, settings);
+      if (my !== seq || !alive) return;
+      st.est = est; st.estErr = null;
+    } catch (e) { if (my !== seq) return; st.est = null; st.estErr = e.message; }
+    st.busy = false;
+    renderPred(); renderFiles();
+  }, 200);
+  function renderPred() {
+    clear(predBox);
+    const n = st.selected.size;
+    startBtn.disabled = !n;
+    if (!n) { predBox.append(h("span", { class: "dim" }, "Select files to see the predicted processing time.")); return; }
+    if (st.estErr) { predBox.append(h("span", { class: "err-t" }, "Estimate failed: " + st.estErr)); return; }
+    if (!st.est) { predBox.append(h("span", { class: "dim" }, "Estimating...")); return; }
+    const e = st.est;
+    const stages = Object.keys(e.files[0]?.stages || {}).filter(s => e.files.some(f => f.stages[s] > 0));
+    const totals = Object.fromEntries(stages.map(s => [s, e.files.reduce((a, f) => a + (f.stages[s] || 0), 0)]));
+    predBox.append(
+      h("div", { class: "big-num" }, h("span", { class: "lab" }, "Predicted processing"), h("b", {}, fmtDur(e.total_s)), st.busy ? h("span", { class: "dim" }, " updating...") : null),
+      h("div", { class: "big-num" }, h("span", { class: "lab" }, "Expected finish"), h("b", {}, fmtClock(e.finish_at))),
+      h("div", { class: "dim small" }, `${n} file${n > 1 ? "s" : ""} - starts ${fmtClock(e.start_at)} - basis: ${e.basis}${e.history_factor && e.history_factor !== 1 ? ` (x${e.history_factor.toFixed(2)} from history)` : ""} - `,
+        stages.map(s => `${s} ${fmtDur(totals[s])}`).join(", ")));
+  }
+
+  // ---------------------------------------------------------------- start
+  async function start() {
+    const paths = [...st.selected];
+    if (!paths.length) return;
+    startBtn.disabled = true;
+    try {
+      const b = await api.createBatch(nameIn.value.trim(), paths, settings, true);
+      toast(`Batch started: ${b.jobs.length} job(s)`, "ok");
+      location.hash = "#/queue";
+    } catch (e) { toast("Could not start batch: " + (e.detail || e.message), "err", 8000); startBtn.disabled = false; }
+  }
+
+  renderSettings(); renderPred();
+  if (saved && saved.vol && [...volSel.options].some(o => o.value === saved.vol)) volSel.value = saved.vol;
+  loadFiles();
+  return () => { alive = false; scheduleEstimate.cancel(); };
+}
