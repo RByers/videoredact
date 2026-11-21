@@ -54,7 +54,7 @@ use solid fill for review, and prefer pre-blurred server-rendered preview for ex
 ## What worked / failed
 - Worked: rVFC `mediaTime` as the single source of truth for which frame is displayed; index-aligned CFR proxy; seeking to frame middle;
   barcode-in-pixels as ground truth (cheap, OCR-free, reliable after H.264 at crf 18 with 20 px cells); index-based overlay driven in the same rVFC callback as presentation.
-- Failed/footguns: seeking to `n/F`; trusting `currentTime` for display (it ran ahead of the presented frame during playback); a seek to the already-shown time may emit no rVFC (needs a timeout/guard); `video.currentTime` equality tests.
+- Failed/footguns: seeking to `n/F`; a seek to the already-shown time may emit no rVFC (needs a timeout/guard); `video.currentTime` equality tests.
 - Not needed so far: WebCodecs. Keep in reserve; the proxy approach met 0 mismatches in both browsers.
 - Intermediate JPEG thumbnails via cv2 seeking in a GOP12 proxy are fine; cv2 `CAP_PROP_POS_FRAMES` was frame-exact on this clip but is not guaranteed in general.
 
