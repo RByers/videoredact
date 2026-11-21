@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redaction review prototype</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/static/style.css"></head>
+<body>
+<div id="main">
+  <div id="topbar">
+    <button id="bPlay" title="Space">Play</button>
+    <button id="bPrev" title="Left arrow">&#9664; 1</button><button id="bNext" title="Right arrow">1 &#9654;</button>
+    <button id="bMode" title="P">Mode: review</button>
+    <button id="bDraw" title="N">+ Box (N)</button>
+    <button id="bSave" title="Ctrl/Cmd+S">Save</button>
+    <span id="status"></span>
+    <span id="hint">Shift+drag = this frame only</span>
+  </div>
+  <div id="stage"><div id="wrap"><video id="v" muted playsinline preload="auto" src="/video/proxy.mp4"></video><div id="overlay"></div></div></div>
+  <div id="timeline"><div id="ruler"><div id="rulerFill"></div></div><div id="rows"></div><div id="playhead"></div></div>
+</div>
+<div id="side">
+  <div id="bulk">
+    <select id="clsFilter"></select>
+    <button id="bOn">Enable</button><button id="bOff">Disable</button>
+    <select id="styleSel"><option value="solid">solid</option><option value="blur">blur</option></select>
+    <button id="bStyle">Set style</button>
+  </div>
+  <div id="list"></div>
+</div>
+<script src="/static/app.js"></script>
+</body></html>
