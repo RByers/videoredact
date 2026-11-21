@@ -1,0 +1,17 @@
+[project]
+name = "videoredact"
+version = "0.1.0.dev0"
+description = "Offline video redaction for an air-gapped Mac (NON-COMMERCIAL DEMO, see licenses.json)"
+requires-python = ">=3.12"
+# Runtime dependencies are pinned in requirements.txt and installed by scripts/install_deps.sh
+# into the project-local .venv; the package is run from the checkout (bin/redact), not pip-installed.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:cacheprovider"
+markers = [
+  "media: needs vendored ffmpeg/ffprobe (generates small synthetic videos)",
+  "models: needs ONNX models in $VIDEOREDACT_ROOT/models",
+  "slow: > 10 s",
+]
+filterwarnings = ["ignore::DeprecationWarning"]

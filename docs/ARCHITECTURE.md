@@ -1,248 +1,250 @@
-# Architecture: offline video redaction tool (v1)
+# Architecture: offline video redaction tool (v1 demo)
 
-Status: draft, 2026-11-21. Requirements: `REQUIREMENTS.md` (R-xx, T-xx). Validation: `VALIDATION_PLAN.md` (V-x). Evidence keys as in REQUIREMENTS.md (MF, TO, SV, ML, PDT, PRV, PUI, PRC). **[M]** measured, **[A]** assumed.
+Status: owner-confirmed design, 2026-11-21 (M0). Requirements: `REQUIREMENTS.md` (R-xx, T-xx). Validation:
+`VALIDATION_PLAN.md` (V-x). Frozen interfaces: `CONTRACTS.md` (§ references "C§x"). Evidence keys as in REQUIREMENTS.md
+(MF, TO, SV, ML, PDT, PRV, PUI, PRC). **[M]** measured, **[A]** assumed.
+
+> **NON-COMMERCIAL DEMO.** The default face detector (InsightFace SCRFD-10G weights) is licensed for non-commercial
+> research use only, and several models were trained on non-commercial datasets. The bundle ships GPL-3.0 ffmpeg.
+> All licences: `licenses.json` (shown in the README and in the web app's Licences page).
 
 ## 1. Principles
-1. **Fail closed.** Leaks are failures; over-redaction is a cost (TO preamble). Every uncertain case is redacted *and* queued. 2. **Frame index is the identity.** Everything is keyed by decoded-frame index `n` + display-space source pixels (PRV §9.6, PUI).
-3. **Immutable machine output + operator layer.** Tracks are never edited in place; edits are a replayable layer (PUI). 4. **One renderer path** for preview, draft, final (R-11); **verify shares no code with render** (PRV §6). 5. **Stages are files**: idempotent, resumable.
+1. **Fail closed.** Leaks are failures; over-redaction is a cost. Uncertain cases are redacted *and* queued for review.
+2. **Frame index is the identity.** Everything is keyed by decoded-frame index `n` and display-space source pixels.
+3. **One library, two front ends.** The web app and the CLI call the same stage functions through `pipeline.run_stage`.
+4. **Stages are files.** Each stage reads/writes documents in the job directory atomically; idempotent, resumable.
+5. **One paint function, one materialisation rule** (`common.paint`, `common.plan`) used by render, verify-reference
+   and the exact preview; the UI mirrors the rule in JS against golden vectors.
+6. **Machine output is immutable; the operator edits the plan** through an undoable op log.
 
-## 2. CLI (single entry point `bin/redact`, Python package `redact/`)
-| Command | Reads | Writes (job dir) | Notes |
-|---|---|---|---|
-| `redact ingest SRC... [--job-root DIR]` | source (read-only) | `source/`, `probe.json`, `index/frames.json`, `proxy/` | Hash, copy, probe, refuse unsupported (R-19), build proxy |
-| `redact detect JOB [--thorough]` | source, index | `detect/<model>.jsonl.gz` | All detectors, incl. sub-threshold candidates ≥0.1 (§6) |
-| `redact track JOB` | detect/* | `tracks.json`, `groups.json` | Leak-prevention chain (§7); refuses to replace tracks that have edits unless `--force` (archives edits) |
-| `redact review JOB... [--port 0]` | all | `edits.json`, `audit.jsonl` | Web app on 127.0.0.1 (§16); prints tokenised URL |
-| `redact render JOB [--draft]` | source, tracks, edits, settings | `render/out.mp4`, `render/plan.materialized.json.gz` | §14; `--draft` = fast VT encode for verify/scan |
-| `redact verify JOB` | source, plan, render | `verify/report.json` | §15; exit 0 = PASS, 3 = blocking findings |
-| `redact export JOB DEST` | render, verify, edits | `DEST/<name>.mp4` [+ report, D11] | Gate (§15); re-hashes source; writes manifest |
-| `redact auto SRC... ` | | all of the above up to draft verify | Unattended; audio per policy default (D6); never exports |
-| `redact status/log/purge JOB`, `redact selftest [--full]` | | | `log --check` verifies hash chain (R-16); purge deletes job dir; selftest = imports, hashes, encoders, offline render+verify of a bundled clip, network-deny check |
-| `redact deploy DEST` (dev Mac only) | repo + vendor + models | bundle on stick | §18 |
-Exit codes: 0 ok, 2 usage, 3 blocking findings, 4 unsupported input, 5 integrity failure (hash/schema/frame count).
-
-## 3. On-disk layout
-Job root `~/RedactWork/` (internal disk, never the stick; R-03). Job id = `j_` + 10 hex of source SHA-256 (no source name in paths).
-```
-~/RedactWork/j_3f9a0c12de/
-  job.json            source path+name, sha256, size, ingest time, tool version, stage states + input hashes
-  source/src.<ext>    read-only working copy (chmod 0444) [or reference, D12]
-  probe.json          ffprobe JSON (all streams, side data, tags) - never leaves the job dir
-  index/frames.json   {"n":N,"time_base":"1/15360","pts":[...],"key":[...],"cuts":[...],"motion":[...],"rotation":90,"sar":"1/1",..}
-  proxy/proxy.mp4     CFR, 1 proxy frame per source frame, <=1080p, H.264 8-bit, -bf 0 -g 12, rotation baked (PUI)
-  detect/*.jsonl.gz   per frame: [n, [[x0,y0,x1,y1,score,cls], ...]] per model, display-space source px
-  tracks.json         machine objects (schema §5.1)          groups.json   person-group suggestions (§10)
-  edits.json          operator layer (§5.2)                  settings.json resolved policy profile (§5.3)
-  render/             out.mp4, plan.materialized.json.gz       verify/report.json  checks + re-detection residuals
-  audit.jsonl         hash-chained log (§5.4)                  manifest.json       written at export
-```
-`export` writes only `<DEST>/<name>.mp4` (operator-chosen or `redacted_<jobid>`) [+ sanitised `<name>.report.json` if D11; no source name/tags].
-**Host residue (T-04):** `~/RedactWork` gets `.metadata_never_index` + `tmutil addexclusion` (no root); `TMPDIR`, ORT/CoreML, Python and browser caches point into the job dir; `rm` on SSD is not secure erase, so FileVault is a precondition (D14).
-
-## 4. Frame identity (index ↔ pts)
-- `n` = 0-based count of frames emitted by PyAV's decoder for video stream 0 in presentation order with default edit-list
-  handling and no frame dropping. `index/frames.json` stores pts[n] in the stream time base. **[M]** equals ffmpeg CLI
-  passthrough on all 6 PRV inputs incl. VFR, B-frames, 2.5 s start offset (PRV §1, §9.6).
-- Every stage that decodes asserts `count == index.n` and (for render/verify) pts equality; mismatch = exit 5 (PUI risk 4).
-- Proxy frame `n` is presented at `n/F` (F = exact rational average rate); UI seeks to `(n+0.5)/F` and reads `n = round(mediaTime·F)` from rVFC (**[M]** 0 mismatches; seeking to `n/F` lands on n-1 in 32-68%, PUI).
-- Coordinates: display space (rotation applied, SAR-corrected to square pixels), float source px, x1/y1 exclusive. Non-square SAR: detection on the rescaled frame (PDT Q1 [M]); renderer maps boxes to coded pixels, rounding outward [A].
-- Ingest also writes `cuts` (shot boundaries, histogram diff) and `motion` (global shift px/frame, phase correlation on 1/8-scale luma) [A]; used by cadence (§6), tracking (§7) and `m_motion` (§5.3).
-
-## 5. Data formats
-### 5.1 `tracks.json` (machine, immutable per run)
-```json
-{"schema":"redact.tracks/1","video":{"sha256":"…","n_frames":428,"fps":"30/1","w":1080,"h":1920},
- "params":{"profile":"P","models":{"yunet-2023mar":"sha…","rtmo-m":"sha…"},"max_gap":45,"pad":[15,15],"hash":"…"},
- "objects":[{"id":"o17","class":"face","origin":"detector","span":[12,111],"max_score":0.91,"n_det":61,
-   "keys":[[12,634.8,1280.6,723.1,1388.8,"pad",0],[27,640.1,1279.0,728.4,1386.2,"det",0.61],[96,…,"det",0.90],[111,…,"pad",0]],
-   "flags":["long_gap:40-88"],"risk":0.42,"group":"p3","merged_from":["t17","t88"]}]}
-```
-`class` ∈ face|plate|head|person_fallback|text|region|manual; `origin` ∈ detector|fallback|manual|brush. Key = `[n,x0,y0,x1,y1,kind,score]`, `kind` ∈ det|pad|manual|prop|static.
-**Interpolation rule (normative, Python + JS, golden-tested):** for `n` in `span`: the key at n if present, else linear interpolation
-of the 4 coordinates between nearest keys a < n < b; hold before the first / after the last key; no box outside `span`. Non-key boxes
-have kind `interp`. `track` writes pad keys explicitly (constant-velocity, clipped), so no motion model is needed. Geometry is stored undilated; margins come from settings at materialisation (the "buffer size" slider is global and retroactive).
-
-### 5.2 `edits.json` (operator layer, append-only op list + compacted state)
-Ops: `set_redact(obj, bool)`, `set_review(obj, accepted|off)`, `corr_key(obj, n, dx0,dy0,dx1,dy1)` (PUI semantics:
-effective = base + corr, corr linear between corr keys, held outside), `pin(obj,n)` (Shift-drag single-frame fix),
-`set_span(obj,a,b)` (extend holds nearest box), `add_manual(obj, keys)`, `merge(a,b)`, `split(obj,n)`, `set_style(obj|class)`, `audio(decision, ranges)`, `group_off(group, confirmed_objs)`, `reason(obj, text)`. Each op has `seq`, `t`, `inverse` → undo/redo.
-
-### 5.3 `settings.json` (policy profile, versioned and hashed; per class)
-`{"profile":"default/1","classes":{"face":{"enabled":true,"style":"solid","color":[16,128,128],"margin_pct":25,"margin_up_pct":15,
-"min_margin_px":8,"pad_s":0.5},"plate":{…},"person_fallback":{"region":"upper_30pct"}},"audio":{"auto_default":"drop"},
-"encode":{"sdr":"h264_videotoolbox","hdr":"hevc_videotoolbox_main10","bitrate_ladder":{…}},"thresholds":{…}}`.
-Materialised box = clip(even_round_outward(dilate(base+corr, margins + m_motion)), frame); min margin ≥ 8 px for codec bleed (PRV §6 [M]).
-`m_motion` (normative, golden-tested) [A]: on `interp`/`pad` frames between keys a, b (b−a > 1) add 0.5×|centre(b)−centre(a)| + max global-motion magnitude in (a, b) from `index.motion`; 0 on `det`/`manual`. Covers shake/non-linear motion between staggered detections (TO §2.3).
-
-### 5.4 `audit.jsonl` — `{"seq":41,"t":"…","actor":"cli|ui","event":"render","args":{…},"in":{…sha},"out":{…sha},"prev":"<h40>","h":"sha256(prev||json)"}`; no pixels or source tags (T-10).
-
-## 6. Detection profiles (PRC [M]: WIDER FACE val, 500 images, 4,617 faces; covered = centre + ≥70% area inside 25%-dilated boxes)
-| | **P: permissive (default)** | **N: non-commercial (needs D1)** |
+## 2. Owner decisions (2026-11-21)
+| # | Decision | Where |
 |---|---|---|
-| Faces | YuNet 2023mar multi-scale (full + 640 tiles + 2x 320 tiles) + long-side-640 pass, score ≥ 0.3 | SCRFD-10G multi-scale, score ≥ 0.2, CoreML EP |
-| Heads | RTMO-m (Apache-2.0) on 640 tiles → keypoint head box (square, max(1.3×nose/eye/ear span, 0.6×shoulder width)), person ≥ 0.3 | same |
-| Recall <10 / 10-16 / 16-32 / ≥64 px; all ≥10 px | 78 / 86 / 95 / 99.9%; **94.6%** | – / 87 / 96 / 99.8%; **95.6%** (faces only: 95.0%) |
-| Non-face area blacked out (upper bound) | **16%** | **7.3%** (faces only: 3.3%) |
-| ms/frame 1080p, every frame | ~1,560 (YuNet multi 376 CPU + RTMO tiles 1,170 CoreML) | ≥1,720 (SCRFD full 56 + tiles 497 + RTMO 1,170); 2x-tile pass of "multi" **not timed** (YuNet's is 4x its tiles) |
-Recall above uses PRC's lenient rule (≥70% of face area covered); at ≥90% coverage R drops to 93.2% (PRC [M]); V-A uses 95%. Both profiles: plates = yolo-v9-t-640 on 640 tiles, CoreML EP, model re-exported **without built-in NMS** (CoreML EP fails on
-built-in NMS, PDT Q2/PRC [M]); plate recall **not measured**. Candidates: face scores 0.1-0.3 stored, shown, not applied (§11).
-Presets: `sensitive` = YuNet 0.25 (95.5%, 20.6% area) or dilation 50% (96.0%, 22%) (PRC [M]). Dropped: Apple Vision faces
-(27% ≥10 px, +0.0 pts in the union), Vision humans/pose, YOLOX+RTMPose (slower, CoreML fails), rtmlib (needs `opencv-python`,
-conflicts with `opencv-contrib-python-headless`; RTMO pre/post re-implemented on ORT, ~80 lines) (PRC [M]).
-**Validator** (verify only, §15): the other profile's face detector at score 0.2, full every frame + tiles every 2nd frame
-(N for P plans if D13 allows QA-only use). Fallback YuNet multi at 0.2 is the **same model** as the planner at a lower threshold: it catches render/plan faults, not detector blind spots; such builds are labelled "validator not independent" in the report (D13).
-**Cadence** (default; `--thorough` = everything every frame): YuNet full + long-side-640 every frame, tiles + 2x tiles every 3rd,
-RTMO tiles every 6th, plate tiles every 3rd, tracker bridges (≈380 ms/frame P, ≈450 ms N excl. SCRFD 2x tiles). Frames at a cut,
-the 2 after it, and frames with global motion > 8 px/frame run the full set (fast pans/shake). **[A]** untested: PRC argues video recall should exceed static recall (faces move < 2 px/frame), but it becomes default only if V-A shows no loss vs `--thorough`.
-Registry: each model = id, SHA-256 (checked at load), licence tag, adapter; profile = list of (model, scales, threshold, cadence).
+| 1 | Whole pipeline runnable and manageable from the web app and the CLI: batch from a thumb drive, unattended overnight run (ingest → motion → detect → track → draft plan), morning review → render → verify → export to the stick. Persistent queue, background worker, progress, resume after crash, cancel/retry, per-stage logs | §3-§5 |
+| 2 | Settings screen predicts processing time and finish clock time for the chosen files + settings; live ETA while running | §15 |
+| 3 | Scale target ~10 min of video per night; detector backends pluggable for heavier hardware later (not built) | §7, §15 |
+| 4 | Non-commercial licences accepted (demo is NON-COMMERCIAL ONLY); GPL fine (code public). One `licenses.json` → README table + web Licences page | §17 |
+| 5 | SCRFD-10G is the default face detector, RTMO head boxes as face recall fallback; YuNet is the independent post-render checker (old D13 resolved). Default scope = faces only. Plates (existing ONNX) and text/documents (Apple Vision) optional, marked experimental; screens = manual region only | §7 |
+| 6 | Region brush / manual regions + motion tracking: precomputed global scene motion ("follow scene") and an on-demand object tracker ("follow object") | §9 |
+| 7 | Default style: pixelation, 32×32 px blocks, block mean of the source over the dilated region (verify checks it); solid black selectable | §11 |
+| 8 | Use the M1 GPU/Neural Engine (CoreML EP, VideoToolbox); throughput experiment P13 is part of WS-DETECT | §7, §13 |
+| 9 | Audio included by default (re-encoded, never stream-copied); per video drop / mute ranges | §12 |
+| 10 | All other recommended defaults accepted (default-on redaction, MP4 H.264/HEVC, working copy on internal disk, FileVault + per-job Chrome profile hygiene, no video or other huge files in git) | throughout |
+| 11 | Batch switches `detect.enabled` and `motion.enabled`. Both off = ingest builds proxy + frame map only, job goes straight to review (fully manual flow). Skipped stages are `skipped`, never `failed`; ETA cost ~0 | §5, §9 |
+| 12 | Manual regions are keyframed tracks (position + size keyframes, linear between, explicit start/end) = operator motion paths, usable without motion data; follow mode `none` / `scene` (only with motion data) / `object`; operator keyframes always win | §9 |
 
-## 7. Tracking and the leak-prevention chain
-Tracker = PDT Q3 ByteTrack-style port [M]: split 0.6/0.3, Hungarian IoU on 1.6x CV predictions, low-score 2nd association, **no
-confirmation**, max age 1 s, duplicate merge, fragment link + gap fill ≤1.5 s (longer: bridged, flagged `long_gap`), pad 0.5 s, dilate 25% (+15% up). Tracks never associate, link or interpolate across a shot cut (else "off" on one object could expose another person); pads may cross it.
+## 3. Operator workflow
+1. **Evening.** Insert the stick, `bin/redact serve` (or the desktop launcher) opens Chrome on `127.0.0.1`. *Setup*
+   screen: pick the volume, tick files (ffprobe summary per file), choose preset (fast / balanced / thorough), face
+   threshold, classes (faces; plates, text experimental), detect/motion switches, style, audio default. The screen
+   shows predicted time per file, total, and **expected finish time**; the operator trims files or changes the preset
+   to fit the night. *Start batch*.
+2. **Night.** The worker copies each file to the internal disk (hash, index, proxy), then motion, detect, track,
+   draft plan, job after job, unattended. A crash or reboot resumes where it stopped (`serve` restarts the worker).
+3. **Morning.** *Queue* screen shows each job's status, logs, actual vs predicted time. *Review* each video: risk-ranked
+   items, miss hunting, manual regions with follow modes, audio decision; *Render* → *Verify* (priority jobs on the same
+   queue, minutes per clip) → *Export* back to the stick (gated). CLI equivalents: `redact run|ingest|...|export`.
+
+## 4. Components and processes
+```
+ browser (vanilla ES modules, no CDN) ──HTTP/SSE──> server (FastAPI, 127.0.0.1, token)  ──spawns──> worker process
+        setup / queue / review / licences           REST (C§9), preview PNG, follow-*         run_stage loop over the
+                                                     ETA service, volume discovery             job.json queue (C§3)
+ CLI (python -m videoredact ...) ──────────────────> pipeline.run_stage ───> stage packages (ingest, motion, detect,
+                                                                              track, render, verify, export)
+ all of them ──> common/ (paths, jobs, plan, paint, video, eta, presets, log) + contracts/ (pydantic documents)
+```
+- **Worker**: one process (GPU/ANE contention makes parallel stages pointless at this scale); picks the highest
+  priority runnable queued stage; interactive stages (render/verify/export) have priority 10 so morning work jumps
+  ahead of leftover overnight work. Heartbeat in `worker.json`; the server restarts a dead worker.
+- **Server**: never runs long stages in the HTTP process; short interactive calls only (preview frame ≤ 0.3 s,
+  follow-scene instant, follow-object ≤ ~10 s in a thread pool). SSE pushes progress/job/batch events (C§9).
+- Package map: `videoredact/{contracts,common}` (M0, frozen), `ingest render verify export` (WS-RENDER),
+  `motion detect track bench` (WS-DETECT), `pipeline server` (WS-SERVER), `web/static` (WS-WEB), `cli.py`, `bin/redact`.
+
+## 5. Jobs, batches and the state machine (C§2-§3)
+- Work root `~/RedactWork` (internal disk; Spotlight + Time Machine excluded). One directory per source file
+  (`jobs/j_<10 hex>`; no source names in paths); one JSON per batch. The queue is the set of `queued` stages in
+  all `job.json` files; claiming happens under a file lock, so the CLI and the server never double-run a stage.
+- Stage states `pending → queued → running → done | failed | cancelled`, `skipped` (decision 11), `done → stale`
+  when inputs change (re-run upstream, or plan edits for render/verify/export). Job status is derived
+  (`queued, processing, review, rendering, verified, exported, failed, cancelled`).
+- **Resumability**: outputs appear only by atomic rename; on start the worker re-queues stages whose process died;
+  detect checkpoints per chunk so a 3-hour detect resumes, not restarts. Cancel = flag file seen within 1 s.
+  Retry re-queues the failed stage and its downstream. Per-stage logs `logs/<stage>.log`; hash-chained `audit.jsonl`.
+- **Detect/motion switches**: `detect` off ⇒ `detect`, `track` skipped and the plan stage writes an empty plan;
+  `motion` off ⇒ `motion` skipped (no follow-scene, no global-motion margin, tracker without cut information, which
+  adds a P1 review item). Both off ⇒ ingest + empty plan ⇒ review (manual flow demo).
+
+## 6. Frame identity and coordinates (C§4)
+`n` = 0-based PyAV decode order of video stream 0 (**[M]** equals ffmpeg CLI passthrough on all PRV inputs incl. VFR,
+B-frames, start offsets). `index.json` holds pts per frame, keyframes, rational fps, display size (rotation applied,
+SAR corrected), colour/HDR flags. Every decoding stage asserts the frame count (exit 5 on mismatch). Proxy: CFR,
+1 proxy frame per source frame, ≤ 1080p, H.264 `-g 12 -bf 0`, rotation baked; the UI seeks to `(n + 0.5)/F` and
+reads `n = round(mediaTime·F)` (PUI **[M]** 0 mismatches).
+
+## 7. Detection
+**Profile (default, NON-COMMERCIAL):** SCRFD-10G (CoreML EP) multi-scale for faces (PRC **[M]** WIDER subset: 95.0 %
+recall ≥ 10 px at 3.3 % non-face area; with RTMO heads 95.6 % / 7.3 %), RTMO-m pose → keypoint head boxes as the
+faces class's recall fallback (backs of heads, profiles, looking down; ≥ 64 px 97.6 → 99.9 %). Candidates ≥ 0.1 are
+stored for the "possible face" layer; apply threshold 0.3 (settings). Presets (`common.presets.PRESETS`; ms/frame
+1080p from PRC per-op **[M]**, mixes **[A]**):
+| Preset | Faces (SCRFD) | Head fallback (RTMO) | ≈ s/frame 1080p | 10 min 1080p30 |
+|---|---|---|---|---|
+| fast | full every frame, 640 tiles every 3rd | off (optional) | 0.22 | ~1.1 h |
+| balanced (default) | full every frame, tiles every 2nd | on: full every 2nd, tiles every 6th | 0.57 | ~2.9 h |
+| thorough | full + tiles every frame, 2x-upscaled 320 tiles every 4th | on: full every frame, tiles every 3rd | 1.45 | ~7.3 h |
+At shot cuts (+2 frames) and frames with global motion above the preset limit, every enabled pass runs.
+**Head fallback under "faces"**: on by default in balanced and thorough, off in fast (settings may force it).
+**Optional classes (experimental, off by default):** plates = YOLOv9-t plate ONNX (re-exported without built-in NMS
+for CoreML, PDT/PRC **[M]**; recall unmeasured); text/documents = Apple Vision text rectangles (macOS built-in,
+pyobjc); screens/monitors = manual region only (no cheap detector).
+**Backends are pluggable**: an adapter = id, model file + sha256 (`presets.MODELS`, checked at load), provider,
+`detect(bgr) → boxes`; detections are stored per detector id (C§5.6), so a heavier backend later is a new adapter
+plus a preset. **Validator** (verify only): YuNet 2023mar multi-scale at 0.2 — a different model family from the
+pipeline (old D13 resolved: independent checker).
+**Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), YuNet on CPU
+concurrently, VideoToolbox decode where it helps and VT encode for proxy/render. P13 (in WS-DETECT, judged by
+thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-frame vs tiles, static-camera tile skip.
+
+## 8. Tracking and the leak-prevention chain
+Tracker = PDT Q3 ByteTrack-style port **[M]**: split 0.6/0.3, Hungarian IoU on 1.6× CV predictions, low-score second
+association, **no confirmation**, max age 1 s, duplicate merge, fragment link + gap fill ≤ 1.5 s (longer: bridged,
+flagged `long_gap`), explicit pad keys 0.5 s; never links or interpolates across a shot cut.
 | Link | Mechanism | Evidence |
 |---|---|---|
-| L1 | Multi-scale + low thresholds (0.3; `sensitive` 0.25); candidates ≥0.1 kept for review | PRC [M]: each −0.1 threshold ≈ +3-4 pts on 10-32 px |
-| L2 | Every detection ≥ 0.3 belongs to a redacted object (no confirmation) | PDT Q3 [M]: 0 uncovered frames by construction |
-| L3 | Gap fill + fragment link + pad + dilation | PDT Q3 [M]: removes 82-95% of flicker events; 8/8 residuals inspected were metric artefacts [by eye] |
-| L4 | RTMO head boxes (incl. backs of heads, profiles, looking down); person-level head toggle (§11) | PRC [M]: ≥64 px 97.6→99.9%; no help < 16 px |
-| L5 | Min margin 8 px, even-rounded boxes (chroma), fill before encode | PRV §6 [M] (bleed ≤ ~7 px) |
-| L6 | Operator review queue + miss-hunting (§11) | [A], V-H |
-| L7 | Verify coverage/frames/pts on every render; re-detection on output (§15) | PRV §7 [M] (all 8 faults caught) |
-| L8 | Export gate: no unresolved residual hit, no unvisited P0/P1 item | R-15 |
+| L1 | Multi-scale + low thresholds; candidates ≥ 0.1 kept for review | PRC **[M]** |
+| L2 | Every detection ≥ threshold belongs to a redacted object (no confirmation) | PDT Q3 **[M]** 0 uncovered frames |
+| L3 | Gap fill + fragment link + pad + dilation (25 %, +15 % up) + motion margin on non-measured frames | PDT Q3 **[M]**; margin **[A]** |
+| L4 | RTMO head boxes; person-level head toggle | PRC **[M]** |
+| L5 | Min margin 8 px, even-rounded boxes (chroma), fill before encode | PRV §6 **[M]** |
+| L6 | Operator review queue + miss hunting + manual regions | **[A]**, V-H |
+| L7 | Verify on every render, incl. YuNet re-detection on the output | PRV §7 **[M]** |
+| L8 | Export gate | R-15 |
+Materialisation (dilation, motion margin `mm`, even rounding, clipping) is normative in C§5.2.
 
-## 8. Default-on redaction (R-07, D3)
-Every detected, head, manual and brushed object starts `redact=true`. Why: (a) the audit penalises leaks, not over-redaction (brief);
-(b) at 76-700 tracks per crowd clip (PDT Q3 [M]) opt-in turns every missed click into a leak, default-on only into over-redaction;
-(c) operator time goes to misses, not confirming true positives (MF toil 2). Cost: FP area (16% for P, 7% for N, PRC [M]) unless bulk-switched off (§11).
+## 9. Motion analysis, manual regions and follow modes (decisions 6, 11, 12)
+**Global scene motion (stage `motion`, WS-DETECT):** one decode pass at ¼ scale: Shi-Tomasi corners + pyramidal LK
+to the next frame, `estimateAffinePartial2D` with RANSAC (ECC fallback on low-texture frames), confidence = inlier
+ratio, `mag` = median point displacement, shot cuts by histogram distance. Stored per frame as affine n−1 → n in full-
+resolution display pixels (`motion.json`, C§5.5); ~2-4 ms/frame **[A]**. Uses: cuts for tracking/cadence, `mag`
+for the motion margin, global motion for follow-scene regions.
+**Manual regions are keyframed tracks**: region brush `B` draws a box at frame n with a start/end frame (default: the
+shot); placing the box on other frames adds operator keyframes (a motion path; linear between keys). Follow mode:
+- `none`: keyframes only (static region = one keyframe over a span). Works with no motion data.
+- `scene`: the box rides the precomputed camera motion between and around keyframes: between keys a and b the
+  box is the blend `fa + t·(fb − fa)` of key a carried forward and key b carried backward through the composed
+  affines, so both keyframes are met exactly ("operator keyframes always win"); before the first / after the last
+  key it is carried from the nearest key. Never across a cut or an unreliable frame (falls back to `none`). Instant:
+  computed at materialisation from cumulative transforms; no stored propagation. Offered only when motion exists.
+- `object`: the server runs OpenCV CSRT (optical-flow fallback) from the drawn frame forward and backward until
+  lost, a cut, 10 s or the clip end; the result is stored as ordinary editable keys (`prop`) with lost markers;
+  operator corrections are `manual` keys. Works without motion data.
+Render, verify and the server preview compute boxes with the same `common.plan` function; the UI uses its golden-
+tested JS mirror (it fetches `motion.json` incl. transforms).
 
-## 9. Manual "redact this object" (R-08)
-1. Operator presses `R` and clicks a face (snaps to any candidate/detection box under the cursor in this frame) or drags a box.
-2. Server `POST /api/propagate {n, box}`: (a) **detection-assisted**: link existing detector tracks/candidates that overlap the
-   box (IoU ≥ 0.3) and continue through them; (b) between/after detections run OpenCV CSRT (Apple `VNTrackObjectRequest` if
-   P11 shows it better) **forward and backward** on source frames until confidence drops, the box jumps > 50% of its size,
-   or 10 s; (c) stop points become `track_lost` queue items with a marker on the timeline.
-3. Result = normal object (`origin:manual`, `prop` keys compacted at 1 px error, padded); at a lost marker: drag, `T` continues. Propagation quality (P11) is **not measured** [A]; part of M1-W3 and V-A.
-
-## 10. Person grouping (R-21) — suggestion only
-SFace + average-linkage (cos ≥ 0.363) + cannot-link for co-occurring tracks (PDT Q3 [M]: ~2x fewer units, but ≥6/17 groups mixed people on small faces). "Off" on a group opens its tracks' thumbnails; only checked tracks turn off. "On" applies directly (safe).
-
-## 11. Risk-ranked review and miss-hunting (R-10)
-Operator time goes to the things that can leak. Queue order (each item auto-seeks and loops its frames):
+## 10. Review UI (R-09, R-10)
+Screens: setup, queue, review, licences (C§10). Review is ported from `prototypes/review_ui` (PUI **[M]**
+frame-accurate): proxy player with DOM overlay, timeline with spans/keys/cuts, object list, risk-ranked items:
 | Prio | Items | Action |
 |---|---|---|
-| P0 blocking | verify failures; validator residual hits on the draft output (unredacted detection < 90% inside a fill) | add/extend object or mark "not sensitive" with reason |
-| P1 must-visit | person tracks with no face/head box; `track_lost`; `long_gap` bridges; objects touching frame edge at span ends; manual objects | accept / fix / `T` continue; many items → one sheet |
-| P2 miss-hunt | "possible face" layer (score 0.1-0.3) not covered; frames where track coverage drops; scan view | `R` to redact, `Enter` dismiss |
-| P3 optional FP cleanup | head boxes with no face track (already redacted); short low-score tracks (≤2 dets, max < 0.6: ~45% of tracks at every-frame detection, PDT Q3 [M]; real small faces also score 0.3-0.6, PDT Q1); OSD/text-like plates | bulk off **only via a thumbnail sheet** (untick real faces); off-switched objects are re-checked by the validator |
-Keys: `J/K` next/prev item, `Enter` accept+advance, `D` toggle redact, `R` redact-this, `T` continue tracking, `[ ]` trim span,
-`, .` prev/next key, `Space` play, `Alt` 0.25x, `←/→` (±1, Shift ±10), `S` scan view, `G` group sheet, `Z`/`Shift+Z` undo/redo.
-Bulk: by class, by filter (score/length/size/edge), by group sheet, "all P3". Residual-miss tools (PRC: R misses blur ~25%,
-dark ~15%, partial coverage ~20%, occlusion ~15%, posters/screens ~10%; 22% of < 10 px faces): **person-level head toggle**
-(per person or global: redact the RTMO head box, else top 30% of person box, on every frame of that person); **region brush**
-(`B`: paint a static or keyframed region for crowds of tiny faces, posters, screens); **crowd tile review** (zoomed tile-by-tile).
-**Scan view:** grid of draft-redacted frames every 0.5 s with candidate outlines; click a face → manual object + propagation.
-Scan and crowd tiles are server-rendered from the **source** resolution (a 4K face of 12 px is 6 px on the ≤1080p proxy). Tiles are marked visited; export needs the scan completed (or waived with a logged reason). Fast scan = 2-4x draft playback.
+| P0 blocking | verify failures; validator residual hits on the final render | add/extend object or "not sensitive" + reason |
+| P1 must-visit | `track_lost`, `long_gap`, edge-of-frame span ends, manual/follow-object regions, `no_cut_info`, audio | accept / fix / continue tracking |
+| P2 miss-hunt | possible-face layer (0.1-0.3) not covered; coverage drops; scan view | `R` redact, `Enter` dismiss |
+| P3 optional | heads without face track, short low-score tracks, plate/text false positives | bulk off only via thumbnail sheet |
+Keys: `J/K` next/prev item, `Enter` accept, `D` toggle, `R` redact-this, `B` region, `T` follow object, `[ ]` trim
+span, `, .` prev/next key, `Space` play, `←/→` (Shift ±10), `Z`/`Shift+Z` undo/redo. Edits are ops (C§5.4); every op
+autosaves, bumps `rev`, is undoable and audited. Exact preview: server PNG from the render paint path.
 
-## 12. Redaction styles (R-11, D4)
-`solid` default (constant YUV colour, black). `pixelate` = ≤4×4 cells/box, 3-bit, noise, over solid (PRV §9.3), with UI warning
-"cosmetic: reveals coarse colour/shape, weaker than solid". Gaussian blur **not offered** (reversible, multi-frame super-resolution, TO §2.5). Shape: box default; ellipse COULD (R-32). Preview: CSS overlay live + exact server PNG.
+## 11. Redaction styles (decision 7)
+Default **pixelate**: boxes split into ≈ 32×32 px cells (`nx = max(1, round(w/32))`), each cell = the rounded mean of
+the source pixels in that cell over the dilated region; chroma likewise (C§5.3). Small boxes (< ~48 px) become one
+flat cell. **Solid** black (Y 16/0, UV 128) selectable per job/object; solid wins overlaps. Blur not offered.
+Verify recomputes each cell's expected value from the source with the same function and checks flatness and value.
 
-## 13. Audio policy (R-12, D6)
-Per video in `edits.json`: `drop` | `keep` (AAC re-encode, same layout) | `mute` ranges (zeroed, ±150 ms pad, optional tone). Never
-packet copy (PRV §4). Render exits 3 if undecided; `auto` applies the policy default (drop) + a P1 "audio decision" item. **[M]** muted RMS = 0, level kept; **[A]** A/V sync (~21 ms AAC priming shift, PRV §4). Proxy audio is time-stretched for VFR (preview only).
+## 12. Audio (decision 9)
+Default **keep**: decoded and re-encoded to AAC (never packet copy, PRV §4 **[M]**), same layout. Per video in the
+plan: `drop`, or keep with mute ranges (samples zeroed, ±150 ms pad; **[M]** RMS 0). A P1 "audio" review item
+reminds the operator that audio passes through by default.
 
-## 14. Renderer (R-13, R-14) — PyAV, from PRV renderer A
-Decode stream 0 (sw; VT decode optional) → frame `n` → reformat to 4:2:0 (8-bit `yuv420p`, 10-bit `p010le`/`yuv420p10le`)
-→ rotate planes 0/90/180/270 (np.rot90; flips/other matrices = exit 4) → fill materialised boxes in YUV → encode with
-`frame.pts` and source time base (exact VFR, start offset kept [M]). Interlaced frame pictures (MBAFF, MPEG-2 frame): `bwdif`
-send_frame (frame count kept) [A]; field-coded pictures (PAFF field pairs) = exit 4 (R-19). Encoders: SDR `h264_videotoolbox`, HDR `hevc_videotoolbox` Main10 `hvc1`, bitrate ladder (start: 15 Mb/s 1080p,
-45 Mb/s 4K; quality sweep pending, PRV §9.4); `--archival` = libx264 crf 18 / libx265 (D5). VT ≈154 fps 1080p, 46-49 fps 4K60 [M].
-Hygiene: new MP4, streams added before first mux, `+bitexact`, `+faststart`, no metadata/chapters, colour tags copied, SEI filter.
-**Open (PRV §9.1):** stripping all SEI drops HDR10 mastering/CLL; selective strip or re-inject; until then HDR10 outputs WARN.
+## 13. Renderer (R-13, R-14; from PRV renderer A)
+PyAV decode → frame n → 4:2:0 planes (8-bit `yuv420p`, 10-bit `p010le`) → rotate (np.rot90; flips = exit 4) → paint
+→ encode with source pts/time base (exact VFR, start offset kept **[M]**). Encoders: SDR `h264_videotoolbox`, HDR
+`hevc_videotoolbox` Main10 `hvc1`; `archival` quality = libx264 crf 18 / libx265. VT ≈ 154 fps 1080p **[M]**. Hygiene:
+new MP4, streams added before first mux, `+bitexact`, `+faststart`, no metadata/chapters, colour tags copied, SEI
+stripped (HDR10 static metadata WARN until selective SEI handling, PRV §9.1). Interlaced frame pictures → `bwdif`;
+field-coded → exit 4.
 
-## 15. Verify and export gate (R-15)
-`redact/verify/` must not import `redact.render` (enforced by an import test). Source frames via ffmpeg CLI, output via PyAV (PRV §6).
-Checks: (i) frame count + per-frame pts (0.5 ms) + ordering; (ii) coverage per materialised box (interior flatness, 4 px ring);
-(iii) outside-box luma PSNR ≥ 28 dB; (iv) container whitelist, exiftool forbidden keys, zero dates, raw byte scan for source tag
-values, filename, GPS, encoder strings; (v) **re-detection** on the output with the validator set and cadence of §6: any hit
-< 90% inside a fill → P0 item. On the final render (v) is **incremental**: only frames whose materialised coverage shrank vs the
-verified draft (objects off, spans trimmed, boxes moved) plus P0 frames, so the operator does not wait ~8 min/min after review; (i)-(iv) always run in full; (vi) optional second decoder (R-27).
-Export gate: verify PASS on the **final** render (not draft) whose input hashes match current tracks/edits/settings; no open P0;
-all P1 visited; scan completed or waived; audio decided; source re-hash equals ingest hash. Export copies via a temp name then
-renames, writes `manifest.json` to the job and appends to `audit.jsonl`.
+## 14. Verify and export gate (R-15)
+`verify` must not import `render` (import test); source frames via the ffmpeg CLI, output via PyAV. Checks: frame
+count + pts; per-box coverage (solid flat / pixelate cells = source block means within codec tolerance, 4 px ring);
+outside-box fidelity (luma PSNR ≥ 28 dB); container whitelist, exiftool forbidden keys, zero dates, raw byte scan for
+source tag values, name, GPS, encoder strings; audio per decision; re-detection with YuNet (independent model): any
+hit < 90 % inside a fill → P0. Incremental re-detection on re-renders (frames whose coverage shrank). Works for jobs
+with no detections or motion data. Export gate: current PASS report (render + plan hashes match), no open P0, all P1
+visited, source re-hash = ingest hash; copy via temp name + rename to the stick, no AppleDouble/xattrs; manifest +
+audit entry. The stick receives only `redacted_<jobid>.mp4` (+ sanitised report only if requested).
 
-## 16. Web app (R-09)
-FastAPI + uvicorn on `127.0.0.1:<random>`; per-launch 128-bit token (cookie set from the printed URL); Host and Origin checks;
-CSP `default-src 'self'`; no CORS; no external assets (T-08). Every response `Cache-Control: no-store`; `review` launches Chrome with `--user-data-dir=<job>/browser` (purged with the job); Safari uses the user's own profile (no-store only, [A]): per D14 (T-04).
-Vanilla ES modules, no build: `player.js` (single rVFC loop, `n = round(mediaTime·F)`), `overlay.js` (DOM boxes, canvas above 200), `timeline.js`, `queue.js`, `scan.js`, `keys.js`,
-`materialize.js` (mirror of §5.1 rule, golden-tested). API: `GET /api/job`, `GET /api/objects?from&to` (materialised by server),
-`POST /api/ops` (§5.2, returns new state hash), `POST /api/propagate`, `GET /api/frame/{n}.png?mode=final` (exact render via
-renderer's fill function), `GET /api/queue`, `GET /api/scan`, `GET /proxy.mp4` (HTTP Range), `GET /thumb/{obj}.jpg`.
-Edit semantics from PUI: drag on paused frame = corr keyframe; Shift+drag = single frame; span handles; autosave each op. `?selftest=1` runs the barcode frame-accuracy test (proxy built with `--stamp`) and POSTs results to the job (V-F).
+## 15. ETA model and performance budget (decision 2, 3)
+`seconds(file, stage) = per_file[stage] + cost[preset][stage] × Mpx × frames (+ head/plate/text extras) + bytes /
+copy_rate (ingest, export)` × history factor; skipped stages cost 0 (C§5.9). Frame counts and size come from
+ffprobe (no decode, ~50 ms/file). Coefficients: defaults from PRC/PRV per-op timings **[A]**; `redact bench` (or the
+setup screen's *Calibrate*, < 3 min) measures them on the machine; every finished stage appends actual vs estimate to
+`history.jsonl` and the median ratio of the last 20 runs per (stage, preset) scales later estimates. The setup screen
+shows per-file and total time and the finish clock time (start = now + current queue remaining). Live ETA per job =
+remaining queued stages' estimates + the running stage's `(total − done)/rate`.
+| Stage (1080p30, per video minute) | Default estimate | Basis |
+|---|---|---|
+| Ingest (copy 80 MB/s, index, proxy) | ~0.3 min | PUI/PRV **[M]** per op |
+| Motion | ~0.1 min | **[A]** |
+| Detect fast / balanced / thorough | ~6.7 / ~17 / ~44 min | PRC per op **[M]**, mixes **[A]** |
+| Track + plan | < 0.1 min | **[A]** |
+| Render (VT) / verify incl. re-detection | 0.2 / ~8 min | PRV **[M]** / **[A]** |
+Ten minutes of 1080p30 fit one night at balanced (~3 h) and thorough (~7.5 h); 4K costs ~4× (thorough 4K does not fit).
 
-## 17. Performance budget (M1 16 GB, per minute of 30 fps video)
-| Stage | 1080p | 4K | Basis |
-|---|---|---|---|
-| Ingest (copy, hash, probe) | < 0.2 min | < 0.5 min | [A] |
-| Proxy encode | ~0.3 min | ~1 min | PUI [M] 4K ≈ 1x realtime |
-| Detect P / N, `--thorough` (every frame, + plates) | ~50 / ~53 min | ~4x | PRC + PDT per-op [M]; 4K [A] |
-| Detect P / N, staggered cadence (§6) | ~11 / ~13.5 min | ~40 / ~50 min | [A] from per-op [M] |
-| Track, grouping | < 0.2 min | < 0.2 min | [A] |
-| Render draft/final VT | 0.2 min | ~0.7 min | PRV §3 [M] |
-| Verify (i-iv) | ~0.9 min | ~3 min | PRV §6 [M] 35 fps 1080p; 4K [A] |
-| Re-detection (v), validator every frame + tiles every 2nd | ~6.5-9 min | ~25-35 min | [A] from per-op [M] |
-Total ≈ 20-25 machine-min per min of 1080p30 [A]: one night (8 h) ≈ 20-25 min of 1080p or ~6 min of 4K. Detection dominates
-(RTMO tiles = 75% of `--thorough`). Post-review final verify adds ~1.5 min + incremental re-detection (§15). Per-op timings are from 5
-frames of one clip (PRC); none of the cadence or speed-up ideas is measured. Cheap experiments (new P13, in M1-W2; each judged by the
-thorough-as-reference metric of V-A): (a) run CPU YuNet concurrently with CoreML RTMO/plates (wall ≈ max, not sum);
-(b) RTMO full-frame 132 ms every 2nd frame vs tiles every 6th (heads matter ≥ 32 px); (c) batch tiles in one ORT call / YuNet via
-ORT CoreML; (d) static-camera skip: re-run a tile only if its content changed since its last detection (CCTV, talking heads); (e) SCRFD-full-only for N (56 ms). Results feed D9.
+## 16. Web security and host hygiene (T-04, T-08)
+127.0.0.1 only, random port, per-launch token cookie, Host/Origin checks, CSP `default-src 'self'`, no CORS, no
+external assets, `Cache-Control: no-store` everywhere. Chrome is launched with a per-session profile under the work
+root (purged with it); Safari works but keeps its own cache (documented residual). Work root gets
+`.metadata_never_index` + `tmutil addexclusion`; TMPDIR and model caches point into the job/work dir; FileVault is a
+precondition (SSD deletes are not secure erase). The setup screen shows `export.hygiene_audit()` warnings.
+
+## 17. Licences (decision 4)
+`licenses.json` (repo root) lists every Python package (pinned versions), binary (ffmpeg GPL-3.0, exiftool, uv,
+CPython), model (SCRFD **non-commercial**, RTMO Apache-2.0 / NC-data, YuNet MIT / NC-data, plates MIT / GPL lineage,
+SFace Apache-2.0), system framework (Apple Vision) and dataset (WIDER FACE CC BY-NC-ND, sample clips: never
+distributed) with licence and source URL, plus the NON-COMMERCIAL notice. The README table (`redact licenses
+--markdown`) and the web Licences page (`GET /api/licenses`) are generated from it; a test checks it covers
+`requirements.txt` and every model. Project code licence: GPL-3.0-or-later proposed (open decision O1).
 
 ## 18. Packaging and deployment (R-18)
-Dev Mac (online): `scripts/install_deps.sh` (exists) fetches uv, python-build-standalone 3.12, wheels into `vendor/wheels`,
-ffmpeg/ffprobe 9.1 (GPL, ML), models; all SHA-256 pinned in `scripts/deps.lock`. **Gaps:** exiftool currently comes from
-another user's Homebrew; vendor Image-ExifTool (pure Perl; selftest checks `/usr/bin/perl`). Model deltas: add RTMO-m body7 640
-ONNX (Apache-2.0, download.openmmlab.com) and plate ONNX re-exported without NMS; SCRFD-10G only in an N build (D1); no new Python
-packages (no rtmlib). Install packages into the standalone interpreter (no venv) so the tree is relocatable [A; verify in P10].
-`redact deploy DEST`: requires clean git tree; builds `dist/videoredact-<ver>-<sha>/` (git archive + vendor + models + `SHA256SUMS`
-+ `install.sh` + `VERSION`), packs `videoredact-<ver>.tar.gz` (exFAT has no symlinks/permissions and creates `._*` files, TO §2.8;
-zstd only if both ends' bsdtar support it, not assumed), and copies tarball + `install.sh` + `SHA256SUMS` to DEST.
-`--folder` copies the tree directly for APFS/HFS+ sticks. Target: `bash /Volumes/X/install.sh [~/videoredact]` → verify sums
-→ extract → `xattr -dr com.apple.quarantine` → `codesign -v` all Mach-O (ad-hoc re-sign if needed) → `redact selftest`. No root.
-Runtime: `bin/redact` runs `vendor/python/bin/python3 -I -m redact` under `sandbox-exec`: deny network except loopback (T-01) and deny file writes outside the job root, install dir and (for `export` only) DEST (T-02/T-03/T-04) [A].
+Dev Mac (online): `scripts/install_deps.sh` (idempotent, rootless) fetches uv, CPython 3.12, wheels (+ offline wheel
+cache), ffmpeg/ffprobe 9.1, exiftool 13.64 (Perl, runs on `/usr/bin/perl`), and models (YuNet, SFace, plates,
+SCRFD-10G, RTMO-m); every download SHA-256 pinned in `scripts/deps.lock`; download cache deleted afterwards.
+`scripts/deploy_to_usb.sh` (integration stream) builds a tarball (git archive + vendor + models + `SHA256SUMS` +
+`install.sh`) onto the stick; target install verifies sums, removes quarantine, checks code signatures, runs
+`redact selftest`. Runtime `bin/redact` runs the project venv; network denied by a `sandbox-exec` profile **[A]**.
 
-## 19. Repo layout, testing, implementation plan
-Repo: `bin/redact`, `redact/{cli.py,job,media,detect,track,plan,render,verify,review,deploy}/`, `ui/`, `scripts/` (+`sandbox.sb`),
-`tests/{unit,golden,corpus,faults,e2e,ui}/`, `prototypes/` (frozen), `docs/`; gitignored: `vendor/ models/ samples/ work/ dist/`.
-Testing: pytest per package; materialisation golden vectors in pytest **and** browser self-test; nasty corpus generated into `work/`;
-PRV fault injection as regression; `@samples` e2e; pytest plugin failing on non-loopback sockets; import-boundary test (verify ↛ render).
-| Milestone | Worktree (owned paths) | Depends | Done when |
+## 19. Implementation plan
+**M0 (done, this commit):** design docs, `CONTRACTS.md`, `contracts/` + `common/` (paths, jobs, jsonio, progress,
+log/audit, video, paint, plan/materialise/ops, presets, eta, licenses), CLI + `bin/redact`, stage stubs, minimal
+`pipeline.run_stage`, fixture job generator (detector and manual-only variants), golden vectors, 70+ unit tests,
+installer additions (SCRFD, RTMO, exiftool, httpx).
+**M1 — four parallel workstreams** (strict file ownership, C§1; each codes against the fixture job and C§7-§9):
+| Stream | Owns | Builds | Done when |
 |---|---|---|---|
-| M0 Foundations (1 agent) | `bin/`, `redact/cli.py`, `redact/job/`, `redact/plan/`, `tests/golden/`, `tests/fixtures/`, `ui/materialize.js` | — | Frozen: §5 schemas + `frames.json`, `detect/*.jsonl`, `verify/report.json`, queue-item and §16 API JSON schemas; stub signatures `propagate()`, `fill_frame()` (in `redact/plan/`, used by render + review preview; verify never imports it); `cli.py` dispatches to per-package `<pkg>/cli.py` so M1 workers never edit it; synthetic fixture job; golden tests, audit log + `log --check` |
-| M1-W1 Media | `redact/media/`, `tests/corpus/` | M0 | ingest/probe/index (+cuts, motion)/proxy pass V-E refusals + index equality |
-| M1-W2 Detect | `redact/detect/` | M0 | registry, profiles P/N, RTMO heads, plate no-NMS export, candidate cache, adaptive cadence, P13 timings |
-| M1-W3 Track | `redact/track/` | M0 | port tracker + chain (cut-aware), propagation API + P11 numbers; grouping deferred to M4 |
-| M1-W4 Render/verify | `redact/render/`, `redact/verify/`, `tests/faults/` | M0 | PRV results reproduced, selective SEI, audio modes, fault suite green |
-| M1-W5 Review UI | `redact/review/`, `ui/` (except materialize.js) | M0 | prototype ported to §16 API on fixture job; undo; self-test |
-| M1-W6 Packaging | `scripts/`, `redact/deploy/`, `install.sh` | M0 | deploy → install as other user offline → selftest PASS (P10) |
-| M2 Integration (2 agents) | `redact/cli.py` auto/export; `redact/review/queue.py`, `ui/queue.js, scan.js` | M1 | auto end-to-end, queue + scan + export gate |
-| M3 Validation (2-3 agents) | `tests/e2e/`, `docs/validation/` | M2 | VALIDATION_PLAN V-A..V-H executed and reported |
-| M4 SHOULDs | per feature | M3 | person grouping, static regions, text candidates, audio-range UI, worksheet |
+| WS-DETECT | `videoredact/{detect,track,motion,bench}/**` + `tests/detect/` | detector adapters (SCRFD, RTMO heads, plates, Vision text), preset cadence, checkpointing; global motion + cuts; tracker + leak chain; draft plan + review items (incl. empty plan); `follow_object`; `bench.calibrate`; P13 | PRC recall reproduced on the WIDER subset (±1 pt); fixture source → valid motion/detect/tracks/plan; follow-object on SV clips; calibrate < 3 min |
+| WS-RENDER | `videoredact/{ingest,render,verify,export}/**` + `tests/render/` | ingest (copy/hash/probe/index/proxy, refusals), renderer, `preview_frame`, verify incl. pixelate check + its own YuNet validator (verify may not import detect), export gate + stick write-back, hygiene audit; fault-injection suite | PRV results reproduced; preview == rendered frame bit-exact; fault suite 100 % caught; fixture + manual-only fixture verify PASS |
+| WS-SERVER | `videoredact/{server,pipeline}/**` + `tests/server/` | REST + SSE per C§9, auth, queue/worker/recovery/cancel/retry, ETA service, volume/file discovery, plan ops/undo/redo, review merge, licences endpoint | API tests on both fixture jobs; kill -9 worker mid-stage resumes; CLI `run` drains a batch |
+| WS-WEB | `videoredact/web/static/**` + `tests/web/` | setup screen with live estimate, queue dashboard, review UI (from prototype), region brush with keyframes and follow modes, render/verify/export controls, licences page, `materialize.js` + golden self-test | golden vectors match in Chrome and Safari; frame-accuracy self-test 0 mismatches; full manual flow on the manual-only fixture |
+**M2 integration (1 agent):** wire real stages end to end on SV clips, `deploy_to_usb.sh`, README (licence table),
+`tests/e2e/`, contract fixes requested by streams. **M3 validation:** VALIDATION_PLAN V-A..V-J. **M4 SHOULDs:** person
+grouping, scan view, worksheet export, audio waveform UI.
 
-## 20. Open decisions for the owner
-| # | Decision | Options | Recommendation |
-|---|---|---|---|
-| D1 | Licence policy (now a precision trade-off, §6) | **P** permissive: 94.6% recall ≥10 px, 16% extra area blacked out. **N** SCRFD-10G (InsightFace weights non-commercial; commercial licence or retraining otherwise) + RTMO heads: 95.6%, 7.3% (3.3% faces only). Same recall; N's measured recall used SCRFD 2x tiles, whose cost is untimed, so N is likely slower than P unless P13(e) shows SCRFD-full suffices. Also: YuNet trained on WIDER (NC data), RTMO on Body7 (partly research-only); plate weights' data unstated (ML); GPL-3 ffmpeg | **Ship P as default** (no extra licence exposure, equal recall). If the owner confirms in writing that internal non-commercial use is acceptable, make **N the default** (≈2-5x less over-redaction, fewer FP objects) and use the other profile as validator. Get a legal view on NC-trained weights for both; GPL fine unless the bundle leaves the team |
-| D2 | Redaction scope | faces only / whole heads incl. backs of heads / persons / plates / screens+documents+text / audio | Faces + RTMO head boxes incl. backs of heads (redacted by default) + plates; person-level head toggle on demand; region brush for crowds/posters/screens; text as review candidates; no whole-person by default |
-| D3 | Default-on vs opt-in | default-on / opt-in / per-class | Default-on for all classes (§8) |
-| D4 | Style default (brief says "black/blur") | solid black / solid other colour / "blur look" = pixelate ≤4×4 cells over solid / true Gaussian blur | Solid; black unless the auditor prefers a distinctive colour (PRV §9.2). Offer "blur" only as the irreversible pixelate look; true blur is reversible (TO §2.5), not offered |
-| D5 | Output format | MP4 H.264 SDR always (tone-map HDR) / HEVC Main10 preserve HDR / match source; keep VFR or force CFR; VT vs x264 | MP4; H.264 for SDR, HEVC Main10 for HDR; keep VFR + start offset; VT default, x264/x265 `--archival` |
-| D6 | Audio default | drop / keep / decide per video | Required per-video decision; `auto` default drop |
-| D7 | Burned-in timestamps/OSD/subtitles/IDs | keep / always redact / static region per job | Keep by default; one-click static region (R-22); ask what the auditor expects |
-| D8 | Target machine(s) | same M1 / other Apple silicon, macOS versions / Intel | arm64, same or newer macOS major than build; Intel unsupported |
-| D9 | Volume and throughput | hours/day, typical length, % 4K/HDR, turnaround | Supply numbers; we size cadence (hybrid vs thorough) and whether 4K runs overnight |
-| D10 | Representative clips + audit details | owner supplies 5-10 clips (+ labels) and the auditor's checklist / tools | Yes; this is the single biggest de-risking input (VALIDATION_PLAN V-J) |
-| D11 | What goes back on the stick | video only / + sanitised report / + SWGDE worksheet | Video + sanitised report only if the auditor uses it; never source names or tags |
-| D12 | Working copy on a ~19 GB-free disk (TO §1) | copy source to internal disk / read source in place from stick / external SSD | Copy (stick can be removed, faster seeks); refuse when free space < 4x source (4K: source + 1080p crf18 proxy ≈ 0.85x + draft + final ≈ 3.5x; PUI, §14); delete draft once final verifies; external SSD for 4K batches |
-| D13 | Validator independence | (a) NC SCRFD as QA-only validator, never in the plan (needs written OK, D1); (b) same-model YuNet at 0.2 (catches faults, not blind spots); (c) add a third permissive family, unmeasured | (a) if legally acceptable for internal QA; else (b) with the report saying "validator not independent", and rely more on V-B3 blind human audit |
-| D14 | Host hygiene preconditions on the air-gapped Mac | FileVault on; review browser = Chrome with per-job profile vs Safari (user cache, cannot be purged by us); Spotlight/Time Machine exclusion of `~/RedactWork` | FileVault required (purge is not secure erase on SSD); Chrome with per-job profile if it can be installed, else Safari + accept residual cache risk; exclusions automatic |
+## 20. Open decisions
+| # | Open item | Recommendation |
+|---|---|---|
+| O1 | Licence for the project's own code | GPL-3.0-or-later (compatible with the bundled GPL-3.0 ffmpeg) |
+| O2 | Representative clips + the auditor's checklist/tools (was D10) | Owner supplies 5-10 clips and whatever is known of the audit; biggest de-risking input (V-J) |
+| O3 | Burned-in timestamps/OSD (was D7) | Keep by default; one-click static region; confirm with the auditor |
+| O4 | Design-review open items #11 (scan gate budget), #12 (draft residuals as P0 vs auto-objects), #20 (90 % vs 95 % coverage), #22 (simplifications) | Decide after the first end-to-end run on SV clips (M2) |

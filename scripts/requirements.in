@@ -10,3 +10,5 @@ scipy
 pyobjc-framework-Vision
 pyobjc-framework-Quartz
 pytest
+# FastAPI TestClient (server tests)
+httpx

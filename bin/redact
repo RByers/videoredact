@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Launcher: runs `python -m videoredact` from this checkout with the project-local venv.
+# Install root (vendor/, models/, .venv/) = $VIDEOREDACT_ROOT, default: this checkout.
+set -euo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export VIDEOREDACT_ROOT="${VIDEOREDACT_ROOT:-$HERE}"
+PY="$VIDEOREDACT_ROOT/.venv/bin/python"
+[ -x "$PY" ] || { echo "no venv at $PY: run scripts/install_deps.sh (or set VIDEOREDACT_ROOT)" >&2; exit 2; }
+export PATH="$VIDEOREDACT_ROOT/vendor/bin:$PATH"
+export PYTHONPATH="$HERE" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+exec "$PY" -s -m videoredact "$@"

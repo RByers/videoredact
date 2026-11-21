@@ -23,6 +23,8 @@ PY_VERSION=3.12
 FFMPEG_REL=1795207104_9.1
 FFMPEG_BASE="https://ffmpeg.martin-riedl.de/download/macos/arm64/$FFMPEG_REL"
 ZOO_COMMIT=48b10fa505aeb51fbd127fc60a5c660040e823b7
+SCRFD_HF_COMMIT=33c1063c49c785b7652d3fd529f86fa4f149392b
+EXIFTOOL_VERSION=13.64
 
 [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ] || { echo "macOS arm64 only" >&2; exit 1; }
 
@@ -71,13 +73,14 @@ PY="$ROOT/.venv/bin/python"
 
 # ---- Python packages ----
 cd "$ROOT"
-if [ ! -f requirements.txt ]; then
+REQ="$REPO_ROOT/requirements.txt"   # the repo's pinned set (not $ROOT's, which may be another checkout)
+if [ ! -f "$REQ" ]; then
   "$UV" pip compile "$SCRIPT_DIR/requirements.in" --python "$PY" --python-version "$PY_VERSION" \
-     --no-header --no-annotate -o requirements.txt
+     --no-header --no-annotate -o "$REQ"
 fi
-"$UV" pip install --python "$PY" -r requirements.txt pip
+"$UV" pip install --python "$PY" -r "$REQ" pip
 # Offline wheel cache for: uv pip install --no-index --find-links vendor/wheels -r requirements.txt
-"$PY" -m pip download -q -r requirements.txt -d "$V/wheels" --only-binary=:all:
+"$PY" -m pip download -q -r "$REQ" -d "$V/wheels" --only-binary=:all:
 
 # ---- ffmpeg / ffprobe ----
 if [ ! -x "$V/bin/ffmpeg" ] || [ ! -x "$V/bin/ffprobe" ]; then
@@ -98,6 +101,40 @@ fetch face_recognition_sface_2021dec.onnx "$ZOO/face_recognition_sface/face_reco
 fetch yolo-v9-t-640-license-plates-end2end.onnx \
   "https://github.com/ankandrew/open-image-models/releases/download/assets/yolo-v9-t-640-license-plates-end2end.onnx" \
   "$ROOT/models/yolo-v9-t-640-license-plates-end2end.onnx"
+
+# SCRFD-10G (InsightFace buffalo_l det_10g.onnx). NON-COMMERCIAL weights (InsightFace model licence),
+# accepted for this non-commercial demo. Official source is the 280 MB buffalo_l.zip GitHub release
+# (deepinsight/insightface v0.7); we fetch the single identical file from the public-data/insightface
+# Hugging Face mirror (pinned commit), sha256 pre-recorded in deps.lock.
+SCRFD_URL="https://huggingface.co/public-data/insightface/resolve/$SCRFD_HF_COMMIT/models/buffalo_l/det_10g.onnx"
+fetch scrfd_10g_bnkps_det_10g.onnx "$SCRFD_URL" "$ROOT/models/scrfd_10g_bnkps.onnx"
+
+# RTMO-m body7 640 (Apache-2.0, OpenMMLab): zip holds <dir>/end2end.onnx; keep only the ONNX.
+RTMO=rtmo-m_16xb16-600e_body7-640x640-39e78cc4_20231211
+if [ "$(lock_get "$RTMO.onnx")" = "" ] || [ ! -f "$ROOT/models/$RTMO.onnx" ] || [ "$(sha "$ROOT/models/$RTMO.onnx")" != "$(lock_get "$RTMO.onnx")" ]; then
+  fetch "$RTMO.zip" "https://download.openmmlab.com/mmpose/v1/projects/rtmo/onnx_sdk/$RTMO.zip" "$V/cache/dl/$RTMO.zip"
+  D="$V/cache/dl/rtmo-x"; rm -rf "$D"; mkdir -p "$D"
+  unzip -qo "$V/cache/dl/$RTMO.zip" '*end2end.onnx' -d "$D"
+  F="$(find "$D" -name end2end.onnx | head -1)"
+  [ -n "$(lock_get "$RTMO.onnx")" ] || lock_put "$RTMO.onnx" "$(sha "$F")" "extracted from $RTMO.zip"
+  [ "$(sha "$F")" = "$(lock_get "$RTMO.onnx")" ] || { echo "FATAL: $RTMO.onnx differs from deps.lock" >&2; exit 1; }
+  mv "$F" "$ROOT/models/$RTMO.onnx"; rm -rf "$D"
+fi
+
+# ---- exiftool (pure Perl; runs with macOS /usr/bin/perl). Verified against exiftool.org/checksums.txt ----
+ET="Image-ExifTool-$EXIFTOOL_VERSION"
+if [ ! -x "$V/exiftool/exiftool" ] || [ "$("$V/exiftool/exiftool" -ver 2>/dev/null)" != "$EXIFTOOL_VERSION" ]; then
+  PUB="$(curl -fsSL --proto '=https' https://exiftool.org/checksums.txt | awk -v f="SHA2-256($ET.tar.gz)=" '$1==f{print $2}')"
+  # exiftool.org links its release tarball to SourceForge (redirects stay HTTPS-only via --proto).
+  fetch "$ET.tar.gz" "https://sourceforge.net/projects/exiftool/files/$ET.tar.gz/download" "$V/cache/dl/$ET.tar.gz" "$PUB"
+  rm -rf "$V/exiftool"; mkdir -p "$V/exiftool"
+  tar -xzf "$V/cache/dl/$ET.tar.gz" -C "$V/exiftool" --strip-components=1 "$ET/exiftool" "$ET/lib"
+fi
+printf '#!/bin/sh\nexec /usr/bin/perl "$(dirname "$0")/../exiftool/exiftool" "$@"\n' > "$V/bin/exiftool"
+chmod +x "$V/bin/exiftool"
+
+# Downloads are only needed until extracted; disk is tight.
+[ "${KEEP_CACHE:-0}" = 1 ] || rm -rf "$V/cache"
 
 echo "OK. Install root: $ROOT"
 du -sh "$V" "$ROOT/.venv" "$ROOT/models"
