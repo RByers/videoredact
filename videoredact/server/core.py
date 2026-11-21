@@ -1,0 +1,85 @@
+"""Server context, API errors and path-safety helpers."""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Request
+
+from ..common.paths import JobPaths
+
+JID_RE = re.compile(r"^j_[A-Za-z0-9]{1,32}$")
+BID_RE = re.compile(r"^b_[A-Za-z0-9_]{1,40}$")
+OID_RE = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+
+
+class ApiError(Exception):
+    """Rendered as {"error": code, "detail": text} with the HTTP status."""
+
+    def __init__(self, status: int, code: str, detail: str = ""):
+        super().__init__(f"{code}: {detail}")
+        self.status, self.code, self.detail = status, code, detail
+
+
+@dataclass
+class Ctx:
+    work: Path
+    token: str
+    dev: bool = False
+    port: Optional[int] = None                       # set by serve(); None = accept any port on a loopback host
+    volumes_root: Path = Path("/Volumes")
+    extra_roots: list[Path] = field(default_factory=list)
+    reserved_ids: dict[str, int] = field(default_factory=dict)
+    bench_thread: Optional[threading.Thread] = None
+    bench_state: dict = field(default_factory=lambda: {"running": False, "fraction": 0.0, "msg": "", "done": True})
+    follow_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
+    preview_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(2))
+
+    def allowed_roots(self) -> list[Path]:
+        """Places the API may read/write on behalf of the page: the mounted volumes, $HOME, the work root."""
+        roots = [self.volumes_root, Path.home(), self.work, *self.extra_roots]
+        out = []
+        for r in roots:
+            try:
+                out.append(Path(os.path.realpath(r)))
+            except OSError:
+                continue
+        return out
+
+    def safe_path(self, raw: str, must_exist: bool = False) -> Path:
+        """Resolve `raw` (absolute) and require it to lie under an allowed root (symlinks resolved, so `..` and
+        link escapes are caught). 400 for malformed input, 403 outside the roots, 404 if must_exist and missing."""
+        if not isinstance(raw, str) or not raw or "\0" in raw:
+            raise ApiError(400, "bad_path", "empty or malformed path")
+        if not raw.startswith("/"):
+            raise ApiError(400, "bad_path", "path must be absolute")
+        if ".." in Path(raw).parts:
+            raise ApiError(403, "path_not_allowed", "path traversal")
+        real = Path(os.path.realpath(raw))
+        if not any(real == r or real.is_relative_to(r) for r in self.allowed_roots()):
+            raise ApiError(403, "path_not_allowed", "path is outside the allowed locations")
+        if must_exist and not real.exists():
+            raise ApiError(404, "not_found", "no such path")
+        return real
+
+    def job(self, jid: str, need_doc: bool = True) -> JobPaths:
+        if not JID_RE.match(jid):
+            raise ApiError(404, "no_such_job", jid)
+        jp = JobPaths.for_id(jid, self.work)
+        if not jp.job_json.exists():
+            raise ApiError(404, "no_such_job", jid)
+        return jp
+
+
+def get_ctx(request: Request) -> Ctx:
+    return request.app.state.ctx
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(24)

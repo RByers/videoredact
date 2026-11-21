@@ -1,0 +1,157 @@
+"""FastAPI app factory and `serve` (CONTRACTS 9)."""
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import StaticFiles
+
+from ..common.paths import PKG_DIR, REPO_DIR, work_root
+from . import routes_job, routes_jobs, routes_review, routes_system
+from .core import ApiError, Ctx, new_token
+from .security import SecurityMiddleware
+
+STATIC = PKG_DIR / "web" / "static"
+
+
+def create_app(work: Optional[Path] = None, token: Optional[str] = None, dev: bool = False) -> FastAPI:
+    """Return the FastAPI app. token=None generates one; dev=True disables the token check (WS-WEB development
+    with the fixture job only; Host/Origin checks stay on). The context is at app.state.ctx (tests tweak
+    volumes_root / extra_roots / port there)."""
+    work = Path(work) if work else work_root()
+    (work / "jobs").mkdir(parents=True, exist_ok=True)
+    (work / "batches").mkdir(exist_ok=True)
+    ctx = Ctx(work=work, token=token or new_token(), dev=dev)
+    app = FastAPI(title="videoredact", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.ctx = ctx
+
+    @app.exception_handler(ApiError)
+    async def _api_error(_: Request, e: ApiError):
+        return JSONResponse({"error": e.code, "detail": e.detail}, status_code=e.status)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(_: Request, e: StarletteHTTPException):
+        code = {404: "not_found", 405: "method_not_allowed", 403: "forbidden", 400: "bad_request"}.get(
+            e.status_code, "error")
+        return JSONResponse({"error": code, "detail": str(e.detail)}, status_code=e.status_code)
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, e: RequestValidationError):
+        msgs = [f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()[:5]]
+        return JSONResponse({"error": "validation", "detail": "; ".join(msgs)}, status_code=422)
+
+    @app.exception_handler(NotImplementedError)
+    async def _not_impl(_: Request, e: NotImplementedError):
+        return JSONResponse({"error": "not_implemented", "detail": str(e)}, status_code=501)
+
+    @app.exception_handler(Exception)
+    async def _unhandled(_: Request, e: Exception):
+        return JSONResponse({"error": "internal", "detail": e.__class__.__name__}, status_code=500)
+
+    for r in (routes_system.router, routes_jobs.router, routes_job.router, routes_review.router):
+        app.include_router(r)
+
+    @app.get("/")
+    def index():
+        p = STATIC / "index.html"
+        if not p.is_file():
+            raise ApiError(404, "no_ui", "web/static/index.html is missing")
+        return FileResponse(p, media_type="text/html")
+
+    if STATIC.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.add_middleware(SecurityMiddleware, ctx=ctx)
+    return app
+
+
+# ------------------------------------------------------------------------------------------------ serve
+def _chrome_cmd(url: str, profile: Path) -> Optional[list[str]]:
+    app = Path("/Applications/Google Chrome.app")
+    if sys.platform == "darwin" and app.exists():
+        return ["open", "-na", str(app), "--args", f"--user-data-dir={profile}", "--no-first-run",
+                "--disable-sync", "--no-default-browser-check", url]
+    return None
+
+
+def spawn_worker(work: Path) -> subprocess.Popen:
+    env = {**os.environ, "VIDEOREDACT_WORK": str(work), "PYTHONUNBUFFERED": "1",
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(REPO_DIR), os.environ.get("PYTHONPATH", "")]))}
+    log = open(work / "worker.log", "ab")
+    return subprocess.Popen([sys.executable, "-m", "videoredact", "worker"], cwd=REPO_DIR, env=env, stdin=subprocess.DEVNULL,
+                            stdout=log, stderr=log, start_new_session=True)
+
+
+class WorkerSupervisor(threading.Thread):
+    """Keeps one worker process alive ("the server restarts a dead worker")."""
+
+    def __init__(self, work: Path):
+        super().__init__(daemon=True, name="vr-supervisor")
+        self.work, self.proc, self.halt = work, None, threading.Event()
+
+    def run(self) -> None:
+        from ..pipeline import worker_status
+        while not self.halt.is_set():
+            if self.proc is None or self.proc.poll() is not None:
+                if not worker_status(self.work)["alive"]:           # someone else (CLI `worker`) may be running
+                    self.proc = spawn_worker(self.work)
+            self.halt.wait(5.0)
+
+    def stop(self) -> None:
+        self.halt.set()
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.terminate()                    # SIGTERM: the running stage is re-queued, not lost
+            try:
+                self.proc.wait(15)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+
+def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Optional[Path] = None,
+          start_worker: bool = True) -> None:
+    """Bind 127.0.0.1:<port or random>, print the tokenised URL, optionally launch Chrome with a per-session
+    profile under <work>/browser, start the worker subprocess."""
+    import uvicorn
+    work = Path(work) if work else work_root()
+    app = create_app(work, dev=dev)
+    ctx: Ctx = app.state.ctx
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", port))
+    ctx.port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{ctx.port}/" + ("" if dev else f"?t={ctx.token}")
+    print(f"videoredact (NON-COMMERCIAL DEMO) serving on {url}", flush=True)
+    sup = WorkerSupervisor(work) if start_worker else None
+    if sup:
+        sup.start()
+    if open_browser:
+        profile = work / "browser" / f"s_{int(time.time())}"
+        profile.mkdir(parents=True, exist_ok=True)
+        cmd = _chrome_cmd(url, profile)
+        if cmd:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            import webbrowser
+            webbrowser.open(url)
+    if sup:
+        # uvicorn re-raises SIGTERM after its own shutdown, which would kill us before `finally` runs: stop the
+        # worker (SIGTERM -> its running stage is re-queued) from the restored handler instead.
+        signal.signal(signal.SIGTERM, lambda *_: sup.stop())
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off"))
+    try:
+        server.run(sockets=[sock])
+    finally:
+        if sup:
+            sup.stop()
+        shutil.rmtree(work / "browser", ignore_errors=True)
