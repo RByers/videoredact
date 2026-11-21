@@ -1,0 +1,15 @@
+# dependencies, models, media - never committed
+.venv/
+vendor/
+models/
+samples/
+work/
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+*.mp4
+*.mov
+*.mkv
+*.avi
+.claude/worktrees/
