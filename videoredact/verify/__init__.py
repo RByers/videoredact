@@ -29,7 +29,7 @@ from ..common.video import display_box_to_planes, ffprobe_json, stream_rotation
 from ..contracts.models import IndexDoc, PlanDoc, RenderMeta, Residual, Settings, VerifyCheck, VerifyReport
 from . import hygiene, redetect
 
-__all__ = ["verify", "residual_item_id"]
+__all__ = ["verify", "residual_item_id", "residual_clusters"]
 
 CHECK_IDS = ("frames", "pts", "coverage", "pixelate", "fidelity", "container", "metadata", "bytescan", "audio",
              "redetect")
@@ -49,6 +49,39 @@ MAX_RESIDUALS = 5000
 def residual_item_id(n: int, box) -> str:
     """Review-item id the server/UI should use for a residual (the export gate looks it up in review_state)."""
     return f"res-{n}-{int(round(box[0]))}-{int(round(box[1]))}"
+
+
+def residual_clusters(residuals, max_gap: int = 3) -> list[dict]:
+    """Group per-frame residual detections into tracks (overlapping boxes on frames <= max_gap apart) so the review
+    UI shows one P0 item per visible face instead of one per frame. Each cluster: {id, n0, n1, box (union), score
+    (max), members: [residual_item_id of every detection]}. `id` = residual_item_id of the first detection; the
+    export gate treats a cluster as resolved when its id or any member id is resolved in review_state."""
+    out: list[dict] = []
+    open_: list[dict] = []
+    for r in sorted(residuals, key=lambda r: (r.n, r.box[0])):
+        hit = None
+        for c in open_:
+            if r.n - c["n1"] <= max_gap and _overlap(c["last"], r.box):
+                hit = c
+                break
+        mid = residual_item_id(r.n, r.box)
+        if hit is None:
+            hit = {"id": mid, "n0": r.n, "n1": r.n, "box": list(r.box), "score": r.score, "members": [], "last": r.box}
+            out.append(hit)
+            open_.append(hit)
+        hit["n1"], hit["last"] = r.n, r.box
+        hit["box"] = [min(hit["box"][0], r.box[0]), min(hit["box"][1], r.box[1]),
+                      max(hit["box"][2], r.box[2]), max(hit["box"][3], r.box[3])]
+        hit["score"] = max(hit["score"], r.score)
+        hit["members"].append(mid)
+        open_ = [c for c in open_ if r.n - c["n1"] <= max_gap]
+    for c in out:
+        c.pop("last")
+    return out
+
+
+def _overlap(a, b) -> bool:
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
 
 
 class _Acc:
@@ -349,9 +382,12 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                         residuals.append(Residual(n=n, box=(d[0] * sx, d[1] * sy, d[2] * sx, d[3] * sy),
                                                   score=float(d[4]), covered=round(cov, 3)))
             progress(n + 1, index.n_frames + 1, "verify")
+    except BaseException:
+        srcit.close()                       # kills the ffmpeg child; never drain a whole video on cancel/error
+        raise
     finally:
         oc.close()
-        n_src_extra = sum(1 for _ in srcit)
+    n_src_extra = sum(1 for _ in srcit)
     n_out = n + 1
 
     # ---- frame count / pts
@@ -372,7 +408,7 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         acc.fail("coverage", f"plan references frame {max(expected)} >= output frame count {n_out}")
 
     # ---- container / metadata / bytescan / audio
-    cf, cwarn, oprobe = hygiene.container_check(out_path, src_probe, plan.audio.mode, (W, H))
+    cf, cwarn, oprobe = hygiene.container_check(out_path, src_probe, plan.audio.mode, (W, H), src)
     for m in cf:
         acc.fail("container", m)
     for m in cwarn:

@@ -25,7 +25,7 @@ from ..common.video import FrameReader, open_video
 from ..contracts.models import AudioPlan, IndexDoc, PlanDoc, RenderMeta, Settings
 from . import media
 
-__all__ = ["render", "preview_frame", "plan_hash"]
+__all__ = ["render", "preview_frame", "plan_hash", "forget_preview"]
 
 # test hook: callable(n, planes, fmt) invoked with exactly the planes handed to the encoder for frame n
 _TAP = None
@@ -274,3 +274,17 @@ def preview_planes(job: JobPaths, n: int):
         pc.refresh()
         fr = pc.reader.get(n)
         return media.paint_frame(fr, pc.index, materialise(pc.plan, n, pc.ctx), pc.plan["render"]["block_px"])[:2]
+
+
+def forget_preview(job: Optional[JobPaths] = None) -> None:
+    """Close cached preview readers (one job, or all). Call before purging a job directory so no deleted source stays
+    open (and on disk) inside the server process."""
+    with _PREVIEW_LOCK:
+        keys = [str(job.root)] if job is not None else list(_PREVIEW)
+        for k in keys:
+            pc = _PREVIEW.pop(k, None)
+            if pc is not None:
+                with pc.lock:
+                    if pc.reader is not None:
+                        pc.reader.close()
+                        pc.reader = None

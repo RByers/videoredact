@@ -251,12 +251,13 @@ def _decode_pass(job: JobPaths, src: Path, v: dict, probe: dict, progress: Progr
     pix = None
     bits = 8
 
-    def run(use_vt: bool) -> None:
+    def run(use_vt: bool, retry: bool = False) -> None:
         nonlocal pix, bits, fps
         part.unlink(missing_ok=True)
         pts.clear()
         keys.clear()
-        c.seek(0)
+        if retry:
+            c.seek(0)
         out = av.open(str(part), "w", format="mp4", options={"movflags": "+faststart"})
         try:
             venc = _open_proxy_encoder(out, fps, pw, ph, use_vt)
@@ -304,7 +305,7 @@ def _decode_pass(job: JobPaths, src: Path, v: dict, probe: dict, progress: Progr
             raise
         except Exception as e:  # noqa: BLE001
             log.warning("VideoToolbox proxy encode failed (%s); using libx264", e.__class__.__name__)
-            run(False)
+            run(False, retry=True)
         n_frames = len(pts)
         if n_frames == 0:
             raise UnsupportedInput("no decodable video frames")

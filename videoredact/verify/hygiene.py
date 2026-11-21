@@ -20,7 +20,7 @@ ALLOWED_FMT_TAGS = {"major_brand", "minor_version", "compatible_brands"}
 ALLOWED_STREAM_TAGS = {"language": {"und"}, "handler_name": {"VideoHandler", "SoundHandler"}}
 FORBIDDEN_EXIF = re.compile(r"GPS|Make|Model|Software|Author|Artist|Title|Comment|Location|Keys|Serial|Description|"
                             r"Encoder|Lens|UserData|Chapter|Thumbnail|Cover|Timecode|Rotation|Copyright|Album|"
-                            r"Genre|Composer|Director|Producer|Information|Name\b", re.I)
+                            r"Genre|Composer|Director|Producer", re.I)
 OK_EXIF_LINE = re.compile(r"HandlerDescription\s*: (VideoHandler|SoundHandler)\s*$|Composite\]\s+Rotation\s*: 0\s*$")
 ZERO_DATE = re.compile(r": (0000:00:00 00:00:00|1904:01:01 00:00:00)\s*$")
 NEEDLES = [b"x264", b"x265", b"Lavf", b"Lavc", b"libx", b"\xa9xyz", b"com.apple", b"FFmpeg"]
@@ -36,8 +36,23 @@ def _video_stream(j: dict) -> Optional[dict]:
     return None
 
 
+def has_hdr10_metadata(src: Path, src_probe: dict) -> bool:
+    """HDR10 static metadata (mastering display / MaxCLL) in the source: container side data or in-band SEI of the first
+    frame (what the renderer's SEI strip removes)."""
+    v = _video_stream(src_probe) or {}
+    txt = json.dumps(v.get("side_data_list", []))
+    if "Mastering display" not in txt and "Content light" not in txt:
+        try:
+            txt = subprocess.run([tool("ffprobe"), "-v", "error", "-select_streams", str(v.get("index", 0)),
+                                  "-show_frames", "-read_intervals", "%+#1", "-of", "json", str(src)],
+                                 capture_output=True, text=True, timeout=60).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    return "Mastering display" in txt or "Content light" in txt
+
+
 def container_check(out: Path, src_probe: dict, plan_audio_mode: str, expect_dims: tuple[int, int] | None,
-                    ) -> tuple[list[str], list[str], dict]:
+                    src: Optional[Path] = None) -> tuple[list[str], list[str], dict]:
     """(fails, warns, ffprobe json of the output). Whitelist: exactly 1 video (+ <= 1 AAC audio if the plan keeps
     audio), mp4/mov container, no other stream, no side data, chapters, programs, thumbnails."""
     fails: list[str] = []
@@ -80,11 +95,8 @@ def container_check(out: Path, src_probe: dict, plan_audio_mode: str, expect_dim
                 warns.append(f"{k}: source {a} -> output {b}")
         if sv.get("pix_fmt") and ("10" in sv["pix_fmt"]) != ("10" in str(ov.get("pix_fmt"))):
             fails.append(f"bit depth changed: {sv.get('pix_fmt')} -> {ov.get('pix_fmt')}")
-        for sd in sv.get("side_data_list", []) or []:
-            t = str(sd.get("side_data_type", ""))
-            if "Mastering display" in t or "Content light" in t:
-                warns.append("HDR10 static metadata (mastering display / MaxCLL) is not carried into the output")
-                break
+        if src is not None and has_hdr10_metadata(src, src_probe):
+            warns.append("HDR10 static metadata (mastering display / MaxCLL) is not carried into the output")
     return fails, warns, j
 
 

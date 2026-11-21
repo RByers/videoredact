@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional
 
-from .. import __version__
+import videoredact as _pkg
 from ..common import presets
 from ..common.jobs import load_job
 from ..common.jsonio import atomic_write_json, read_json, read_model, sha256_file, sha256_json
@@ -26,7 +26,7 @@ from ..common.paths import JobPaths, work_root
 from ..common.progress import (Cancelled, CancelToken, IntegrityError, ProgressFn, StageError, StageResult,
                                null_progress)
 from ..contracts.models import ExportManifest, PlanDoc, RenderMeta, ReviewDoc, ReviewState, VerifyReport
-from ..verify import residual_item_id
+from ..verify import residual_clusters
 
 __all__ = ["export", "hygiene_audit", "check_gate", "safe_name"]
 
@@ -82,7 +82,8 @@ def check_gate(job: JobPaths) -> list[str]:
         why.append(f"verify FAILED ({', '.join(bad)})")
     state = read_model(job.review_state, ReviewState) if job.review_state.exists() else ReviewState()
     done = set(state.visited) | set(state.resolved)
-    open_res = [r for r in rep.residuals if residual_item_id(r.n, r.box) not in state.resolved]
+    open_res = [c for c in residual_clusters(rep.residuals)
+                if not (c["id"] in state.resolved or any(m in state.resolved for m in c["members"]))]
     if open_res:
         why.append(f"{len(open_res)} open residual detection(s) (P0) from verify")
     if job.review.exists():
@@ -238,7 +239,7 @@ def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
     atomic_write_json(job.export_manifest, ExportManifest(
         exported_at=now_iso(), dest_dir=str(d), dest_name=final, output_sha256=sha,
         source_sha256=doc.source.sha256 or _marker_sha(job) or "", plan_rev=meta.plan_rev,
-        verify_sha256=sha256_file(job.verify_report), tool_version=__version__,
+        verify_sha256=sha256_file(job.verify_report), tool_version=_pkg.__version__,
         models={k: v["sha256"] for k, v in presets.MODELS.items() if k == "yunet"}))
     audit_append(job, "worker", "export", {"name": final, "sha256": sha, "bytes": size, "report": bool(rep_name)})
     progress(1, 1, "exported")
