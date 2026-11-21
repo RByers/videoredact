@@ -102,7 +102,8 @@ pyobjc); screens/monitors = manual region only (no cheap detector).
 **Backends are pluggable**: an adapter = id, model file + sha256 (`presets.MODELS`, checked at load), provider,
 `detect(bgr) → boxes`; detections are stored per detector id (C§5.6), so a heavier backend later is a new adapter
 plus a preset. **Validator** (verify only): YuNet 2023mar multi-scale at 0.2 — a different model family from the
-pipeline (old D13 resolved: independent checker).
+pipeline (old D13 resolved: independent checker). Advisory only: its uncovered faces are reported, never blocking,
+because the operator decides which faces to redact.
 **Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), YuNet on CPU
 concurrently, VideoToolbox decode where it helps and VT encode for proxy/render. P13 (in WS-DETECT, judged by
 thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-frame vs tiles, static-camera tile skip.
@@ -148,7 +149,7 @@ Screens: setup, queue, review, licences (C§10). Review is ported from `prototyp
 frame-accurate): proxy player with DOM overlay, timeline with spans/keys/cuts, object list, risk-ranked items:
 | Prio | Items | Action |
 |---|---|---|
-| P0 blocking | verify failures; validator residual hits on the final render | add/extend object or "not sensitive" + reason |
+| P0 blocking | verify failures (deterministic checks only; validator hits on the final render are informational, never P0 — unredacted faces are an operator choice) | fix the plan / re-render |
 | P1 must-visit | `track_lost`, `long_gap`, edge-of-frame span ends, manual/follow-object regions, `no_cut_info`, audio | accept / fix / continue tracking |
 | P2 miss-hunt | possible-face layer (0.1-0.3) not covered; coverage drops; scan view | `R` redact, `Enter` dismiss |
 | P3 optional | heads without face track, short low-score tracks, plate/text false positives | bulk off only via thumbnail sheet |

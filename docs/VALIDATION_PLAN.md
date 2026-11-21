@@ -45,13 +45,14 @@ Targets. **Per-frame detector recall is a ceiling of ~95% (≥10 px) on sharp, w
 
 1. **Different detector family.** On every output the validator is YuNet 2023mar (multi-scale, score 0.2, full every
    frame + tiles every 2nd), a different model family from the SCRFD pipeline (decision 5); for acceptance runs also
-   `--thorough` RTMO heads and an eval-only SCRFD-34G reference (dev Mac only, never shipped). A hit < 90% inside a fill = finding.
+   `--thorough` RTMO heads and an eval-only SCRFD-34G reference (dev Mac only, never shipped). A hit < 90% inside a fill is
+   reported informationally, not as a finding: unredacted faces are often intended (the operator decides which to redact).
 2. **Seeded leaks** (tests the test): from a good plan, disable 1 object, shrink one box by 8/16 px, delete 1/3/10 frames from a
    track, offset the plan by 1 frame. Render-side seeds (offset, shrunken fill) must be caught 100% by coverage; plan-side seeds
    (object off, frames deleted) are visible only to re-detection, so the catch rate ≈ validator recall: target ≥ 95% for GT faces
    ≥ 32 px, measured and listed (not 100%) below that.
 3. **Blind human audit.** A person who did not do the review watches each acceptance output at 1x and 0.25x on its worst 60 s
-   (most objects) plus 10 random frames per minute and every shot-cut ±3 frames at full resolution, logging any identifiable content. Target: 0 findings.
+   (most objects) plus 10 random frames per minute and every shot-cut ±3 frames at full resolution, logging any content the operator marked for redaction that is still identifiable. Target: 0 findings. Faces the operator left unredacted are not findings.
 4. Different decoder: decode output with VideoToolbox/AVFoundation as well as libavcodec; frame counts and fills must agree (R-27).
 
 ## V-C Render correctness
@@ -126,6 +127,9 @@ Metrics: operator min per video min (overall and per stratum), actions per video
 Targets: ≤ 1 min/min sparse scenes, ≤ 3 min/min crowds [A]; baseline = same clips with queue/scan disabled (linear watch).
 
 ## V-I Residual-risk register
+
+Unredacted faces in an output are expected: the operator chooses which faces to redact. The risks below are about
+the tool failing to *help* the operator find a face they would want redacted.
 
 Honest statement: **automatic detection cannot find every identifying pixel.** On WIDER the best ensemble misses ~5% of faces ≥10 px and 22% under 10 px per frame (PRC [M]);
 misses are blur ~25%, dark ~15%, partial coverage ~20%, occlusion ~15%, posters/screens ~10%, turned away ~10% (PRC, by eye). Default-on, head boxes, tracking, miss-hunting and the output re-scan reduce this; operator review is required, and crowds of < 10 px faces need a region brush policy, not detection.

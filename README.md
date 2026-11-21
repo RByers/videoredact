@@ -96,14 +96,17 @@ It leaves out samples, work folders, prototypes and the dev venv. On the target 
 6. runs a smoke test: version, licences, and a 2-second synthetic manual-flow job through ingest and plan
 
 ## Known limitations (honest, as of this build)
-- **Too many false-positive residuals from verify re-detection.** The independent YuNet validator runs at score 0.2 for recall. On real footage it flags hands, bottles, jackets, the backs of heads in an audience, and even test patterns. Measured residual clusters, each a P0 review item:
-  - 10 s stage interview: 31
-  - 8 s aerial city clip: 89
-  - ffmpeg `testsrc2`: 160
-
-  Each one must be resolved by a person before export. You can redact it, or mark it "not sensitive" with a reason (an
-  reason typed inline; the server rejects `not_sensitive` without a non-empty reason). A clip with clean output, such as the 8 s talking-head test, passes with 0 residuals. A
-  faster batch-review UI for residuals (contact sheet) is the most important missing piece.
+- **Unredacted faces in the output are normal.** The operator chooses which faces to redact; faces left visible
+  are a deliberate choice, not an error. Verify therefore only gates on deterministic checks (frame count,
+  timestamps, every planned box painted, pixelation cells, container/metadata whitelist, audio policy, encoder
+  signatures and GPS strings in the bytes). The heuristic checks are advisory: they run and report, but never fail,
+  warn or block export:
+  - **redetect:** the independent YuNet validator (score 0.2) lists faces not covered by a redaction box in
+    `verify/report.json` → `validator.informational`. Many are faces the operator chose to keep; at this threshold
+    it also flags hands, bottles, jackets and test patterns.
+  - **fidelity:** outside-box PSNR.
+  - **bytescan source strings:** source tag values or file names found in the output bytes. These have false
+    positives, e.g. a WebM remuxed from an MP4 whose `COMPATIBLE_BRANDS` matches our own MP4 header.
 - **Fragmented head tracks.** The head fallback produces many short tracks: 24 objects on an 8 s single-person clip. Many review items are "track lost" for a face that a face track already covers.
 - **Crowds over-redact.** Crowd clips over-redact and generate hundreds of review items, about 450 per 8 s on a dense crowd. On the 10 s stage interview (balanced) the plan has 57 objects (15 face tracks, 42 audience/speaker head tracks) and 102 review items, of which only 6 are P1 (must be visited) and the rest are P2/P3 hints. Detect took 154 s, against a predicted ~135 s.
 - **Detection is slow.** Measured on the M1 at 1080p, detect costs about 5 / 35 / 63 machine-minutes per video-minute for fast / balanced / thorough. Thorough does not fit 10 minutes of video into one night, and the setup screen says so. The ETA model uses these numbers. Measured on an 8 s 720p clip (balanced): predicted 2 min 13 s, actual 1 min 31 s. Early in a detect stage the live queue ETA can be far too high (it showed 22 min at 0 %) until progress settles.
@@ -116,7 +119,7 @@ It leaves out samples, work folders, prototypes and the dev venv. On the target 
 - **Experimental classes:** licence plates and text are experimental. Screens/monitors can only be redacted with manual regions.
 - **Fixed 32 px pixelation blocks.** Very large close-up faces (600+ px) keep about 18 cells across and may remain recognisable. Use the solid style or a larger block size for close-ups.
 - **Purge is a plain delete.** It does not securely overwrite; it relies on FileVault full-disk encryption.
-- **Checker findings must be triaged by a person.** Verify residuals and review items are hints from an automated checker, not a guarantee; a person must look at each one before export.
+- **Review items are hints, not a guarantee.** They help the operator find faces they may want to redact; what is redacted is the operator's decision.
 - **`fast` preset misses small/distant faces** in crowds (see the preset note above).
 - **Local server only:** one machine, one user. The web app is a local tool, not a hosted service.
 

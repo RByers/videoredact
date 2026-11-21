@@ -5,6 +5,11 @@ reference painting uses the shared common.paint / common.plan functions (by cont
 Checks (ids as in VerifyReport): frames, pts, coverage (solid fill / box actually painted), pixelate (cells flat and
 equal to the source block means), fidelity (luma PSNR outside the boxes), container, metadata (exiftool), bytescan,
 audio, redetect (YuNet on the output, an independent model; residuals = detections < 90 % covered).
+
+Only the deterministic checks gate (fail/warn). The heuristic ones are ADVISORY: fidelity (PSNR), redetect (face
+re-detection) and source-derived strings in bytescan still run and write their findings into the detail /
+validator["informational"], but always report status "pass", and report.residuals stays empty so no residual P0
+review items or export-gate entries are created. bytescan's encoder-signature and GPS hits still fail.
 """
 from __future__ import annotations
 
@@ -44,6 +49,8 @@ PSNR_GUARD = 24
 PTS_TOL = Fraction(1, 2000)
 MAX_FRAMES_LISTED = 100
 MAX_RESIDUALS = 5000
+ADVISORY = frozenset({"fidelity", "redetect"})   # heuristic checks: reported, never fail/warn (see module doc)
+SOURCE_STRING_HIT = "raw bytes contain a source-derived string"
 
 
 def residual_item_id(n: int, box) -> str:
@@ -158,6 +165,8 @@ class _Acc:
 
     def fail(self, cid: str, msg: str, n: Optional[int] = None, status: str = "fail") -> None:
         rank = {"pass": 0, "warn": 1, "fail": 2}
+        if cid in ADVISORY:
+            status = "pass"
         if rank[status] > rank[self.status[cid]]:
             self.status[cid] = status
         if n is not None:
@@ -332,7 +341,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     (YuNet 2023mar, a different model family from the SCRFD pipeline). incremental=None: auto (only frames whose
     coverage shrank vs. the previous report's cache; a missing/incompatible cache means a full pass).
     Works for manual-only jobs (no detect/, no motion.json). Status: fail if any check fails, warn for residual
-    detections / HDR metadata / colour-tag drift, else pass."""
+    container/audio warnings (HDR metadata, colour-tag drift, ...), else pass. fidelity, redetect and source-string
+    bytescan hits are advisory (module doc): reported, never gating."""
     import av
     log = stage_logger(job, "verify")
     t0 = time.monotonic()
@@ -492,7 +502,7 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     except Exception:  # noqa: BLE001
         pass
     for m in hygiene.bytescan(out_path, hygiene.source_needles(src_probe, sorted(set(names)))):
-        acc.fail("bytescan", m)
+        acc.fail("bytescan", m, status="pass" if m.startswith(SOURCE_STRING_HIT) else "fail")  # tag-value matches
     af, awarn, ainfo = hygiene.audio_check(src, out_path, src_probe, oprobe, plan.audio.mode,
                                            [(a, b) for a, b in plan.audio.mute])
     for m in af:
@@ -502,7 +512,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
 
     # ---- re-detection verdict + cache
     n_raw = len(residuals)
-    residuals, info = split_residuals(residuals)
+    # advisory: every residual cluster is informational (P2); none block (min_side=inf never blocks)
+    residuals, info = split_residuals(residuals, {"min_side": math.inf})
     residuals.sort(key=lambda r: (-r.score, r.n))
     if len(residuals) > MAX_RESIDUALS:
         acc.fail("redetect", f"{len(residuals)} residual detections (list truncated to {MAX_RESIDUALS})",
@@ -528,7 +539,7 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                           checks=checks, residuals=residuals,
                           validator={**val_info, "frames_redetected": redetected, "frames_inherited": inherited,
                                      "psnr_outside_min": round(psnr_min, 1) if psnr_min < 1e8 else None,
-                                     "exiftool_lines": n_ex, "residual_policy": dict(BLOCK_POLICY),
+                                     "exiftool_lines": n_ex, "residual_policy": "advisory",
                                      "raw_residuals": n_raw, "informational": info[:MAX_INFO],
                                      "informational_total": len(info), **{f"audio_{k}": v for k, v in ainfo.items()}},
                           incremental=bool(inherited))

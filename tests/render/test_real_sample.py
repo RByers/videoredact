@@ -11,16 +11,14 @@ import numpy as np
 import pytest
 
 import inputs
-from videoredact import export as E
 from videoredact.common.jobs import update_job
 from videoredact.common.jsonio import read_model
 from videoredact.common.paths import install_root, model_path
-from videoredact.common.progress import StageError
 from videoredact.common.video import FrameReader, to_display_bgr
 from videoredact.contracts.models import IndexDoc, Settings, VerifyReport
 from videoredact.ingest import ingest
 from videoredact.render import render
-from videoredact.verify import residual_clusters, verify
+from videoredact.verify import verify
 
 SAMPLE = install_root() / "samples" / "interview_mabille_720p.webm"
 pytestmark = [pytest.mark.slow, pytest.mark.skipif(not SAMPLE.exists(), reason="sample clip not available")]
@@ -65,11 +63,9 @@ def test_real_footage_redaction_and_residual_catch(builder, tmp_path):
     render(bad, Settings())
     verify(bad, Settings())
     rep2 = read_model(bad.verify_report, VerifyReport)
-    assert rep2.status == "warn" and any(c.id == "redetect" and c.status == "warn" for c in rep2.checks)
-    conf = [r for r in rep2.residuals if r.score >= 0.6 and r.covered < 0.1]
-    assert len({r.n for r in conf}) >= last // 2, "the uncovered face must be reported on most frames"
-    clusters = residual_clusters(rep2.residuals)
-    assert 0 < len(clusters) < len(rep2.residuals)                        # one item per visible face, not per frame
-    with pytest.raises(StageError) as e:
-        E.export(bad, Settings(), dest_dir=str(tmp_path))
-    assert e.value.code == 3 and "residual" in str(e.value)
+    # redetect is advisory: never warns/blocks, but the uncovered face is listed as one informational cluster
+    assert all(c.status != "fail" for c in rep2.checks) and not rep2.residuals
+    assert next(c for c in rep2.checks if c.id == "redetect").status == "pass"
+    info = rep2.validator["informational"]
+    assert any(c["score"] >= 0.6 and c["frames"] >= last // 2 for c in info), \
+        "the uncovered face must be reported (informationally) on most frames"

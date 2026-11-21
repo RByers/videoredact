@@ -141,3 +141,14 @@ def test_hdr10_static_metadata_loss_is_a_warning_not_silent(builder):
     assert not hard_failures(rep)
     assert read_model(job.render_meta, __import__("videoredact.contracts.models", fromlist=["x"]).RenderMeta
                       ).stats["hdr_sei_stripped"] is True
+
+
+def test_source_needles_ignore_structural_tags_case_insensitively():
+    """Matroska/WebM sources report tag keys in upper case (COMPATIBLE_BRANDS, ENCODER, ...). A WebM remuxed from an
+    MP4 keeps COMPATIBLE_BRANDS=isomiso2avc1mp41, which our own MP4 ftyp box also contains: must not be a needle."""
+    from videoredact.verify import hygiene
+    probe = {"format": {"tags": {"COMPATIBLE_BRANDS": "isomiso2avc1mp41", "MAJOR_BRAND": "isom",
+                                 "ENCODER": "Lavf58.76.100", "TITLE": "Secret Title"}},
+             "streams": [{"tags": {"HANDLER_NAME": "Core Media Video", "VENDOR_ID": "[0][0][0][0]"}}]}
+    needles = hygiene.source_needles(probe, [])
+    assert needles == [b"Secret Title"]

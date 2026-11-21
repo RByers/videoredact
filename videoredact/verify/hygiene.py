@@ -123,7 +123,7 @@ def source_needles(src_probe: dict, names: list[str]) -> list[bytes]:
         + [c.get("tags", {}) for c in src_probe.get("chapters", [])]
     for t in tagsets:
         for k, v in (t or {}).items():
-            if len(str(v)) >= 5 and k not in IGNORED_SRC_TAG_KEYS:
+            if len(str(v)) >= 5 and k.lower() not in IGNORED_SRC_TAG_KEYS:   # Matroska tags are upper case
                 vals.add(str(v))
     for nm in names:
         if len(nm) >= 5:

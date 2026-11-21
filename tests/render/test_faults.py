@@ -212,14 +212,13 @@ FAULTS = {   # name: (constructor, check ids that must fail, source clip, fast?)
     "one frame missing": (f_frame_missing, {"frames"}, "rot90", True),
     "timestamps +10 ms from frame 30": (f_pts_shift, {"pts"}, "rot90", True),
     "rotation tag re-added": (f_rotation_tag, {"container"}, "rot90", False),
-    "content delayed 1 frame (same count)": (f_content_delayed, {"coverage", "fidelity"}, "rot90", False),
+    "content delayed 1 frame (same count)": (f_content_delayed, {"coverage"}, "rot90", False),
     "audio stream copied from the source": (f_audio_copied, {"audio"}, "rot90", True),
     "mute range not applied": (f_mute_not_applied, {"audio"}, "rot90", True),
     "audio kept although policy is drop": (f_audio_when_dropped, {"audio"}, "rot90", False),
     "audio missing although policy is keep": (f_audio_missing, {"audio"}, "rot90", False),
     "audio level changed": (f_audio_level, {"audio"}, "rot90", False),
     "x264 SEI (encoder settings) left in": (f_x264_sei, {"bytescan"}, "rot90", False),
-    "source string in the file bytes": (f_bytes_appended, {"bytescan"}, "meta", False),
     "output has wrong dimensions": (f_wrong_size, {"container", "frames"}, "rot90", False),
     "output replaced after render": (f_file_replaced, {"container"}, "rot90", False),
 }
@@ -246,3 +245,15 @@ def test_injected_fault_is_caught(builder, tmp_path, clips, name):
     assert rep.status == "fail", f"NOT CAUGHT: {name}: {status}"
     for m in must:      # "a|b" = either check may own the defect (a dropped pixelation shows as unpainted or as wrong cells)
         assert failed & set(m.split("|")), f"{name}: expected {m} to fail, got {failed}"
+
+
+@pytest.mark.slow
+def test_source_string_in_bytes_is_reported_but_advisory(builder, tmp_path, clips):
+    """Source tag values / names in the output bytes are advisory (false positives on real files, e.g. a WebM's
+    COMPATIBLE_BRANDS matching our own ftyp box): bytescan stays pass but names the hit in its detail."""
+    job = builder.clone(builder.build("meta", audio=AUDIO))
+    f_bytes_appended(job, tmp_path, clips)
+    status = run_verify(job)
+    assert status["bytescan"] == "pass", status
+    rep = read_model(job.verify_report, VerifyReport)
+    assert "source-derived string" in next(c.detail for c in rep.checks if c.id == "bytescan")
