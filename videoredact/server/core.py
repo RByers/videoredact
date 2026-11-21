@@ -59,6 +59,7 @@ class Ctx:
     extra_dest_roots: list[Path] = field(default_factory=list)   # test hook: additional export destinations
     reserved_ids: dict[str, int] = field(default_factory=dict)
     bench_thread: Optional[threading.Thread] = None
+    shutting_down: threading.Event = field(default_factory=threading.Event)   # set on ^C / SIGTERM: SSE streams end
     bench_state: dict = field(default_factory=lambda: {"running": False, "fraction": 0.0, "msg": "", "done": True})
     follow_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     preview_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(2))

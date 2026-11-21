@@ -307,7 +307,7 @@ async def events(request: Request, ctx: Ctx = Depends(get_ctx), duration: Option
         cur = _Cursor()
         t0 = last_ping = time.monotonic()
         yield b"retry: 3000\n\n"
-        while True:
+        while not ctx.shutting_down.is_set():
             for ev in await run_in_threadpool(collect_events, ctx, cur):
                 yield ev
             now = time.monotonic()
@@ -318,6 +318,9 @@ async def events(request: Request, ctx: Ctx = Depends(get_ctx), duration: Option
                 yield b": ping\n\n"
             if await request.is_disconnected():
                 return
-            await asyncio.sleep(1.0 if duration is None or duration > 3 else 0.25)
+            # sleep in short slices so a server shutdown ends the stream promptly (uvicorn waits for it)
+            deadline = time.monotonic() + (1.0 if duration is None or duration > 3 else 0.25)
+            while time.monotonic() < deadline and not ctx.shutting_down.is_set():
+                await asyncio.sleep(0.1)
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no", "Connection": "keep-alive"})

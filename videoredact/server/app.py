@@ -108,14 +108,25 @@ class WorkerSupervisor(threading.Thread):
                     self.proc = spawn_worker(self.work)
             self.halt.wait(5.0)
 
-    def stop(self) -> None:
+    def begin_stop(self) -> None:
+        """Non-blocking: stop respawning and SIGTERM the worker (its running stage is re-queued, not lost)."""
         self.halt.set()
         if self.proc is not None and self.proc.poll() is None:
-            self.proc.terminate()                    # SIGTERM: the running stage is re-queued, not lost
+            self.proc.terminate()
+
+    def kill(self) -> None:
+        self.halt.set()
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+
+    def stop(self, timeout: float = 10.0) -> None:
+        self.begin_stop()
+        if self.proc is not None:
             try:
-                self.proc.wait(15)
+                self.proc.wait(timeout)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
 
 
 def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Optional[Path] = None,
@@ -144,11 +155,34 @@ def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Opt
         else:
             import webbrowser
             webbrowser.open(url)
-    if sup:
-        # uvicorn re-raises SIGTERM after its own shutdown, which would kill us before `finally` runs: stop the
-        # worker (SIGTERM -> its running stage is re-queued) from the restored handler instead.
-        signal.signal(signal.SIGTERM, lambda *_: sup.stop())
-    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off"))
+
+    def on_signal() -> None:
+        # Runs on the first ^C / SIGTERM: end SSE streams and start the worker's shutdown in parallel with uvicorn's.
+        ctx.shutting_down.set()
+        if sup:
+            sup.begin_stop()
+
+    class _Server(uvicorn.Server):
+        def handle_exit(self, sig, frame) -> None:
+            on_signal()
+            super().handle_exit(sig, frame)          # a second ^C here = uvicorn force-exit
+            # Handled: don't let uvicorn re-raise it after shutdown (KeyboardInterrupt traceback / SIGTERM death
+            # before `finally` runs).
+            self._captured_signals.clear()
+
+    # uvicorn restores these handlers once it has shut down. A further ^C while we wait for the worker then means
+    # "hurry up": kill the worker rather than abandon it (it runs in its own session, so it never sees our ^C).
+    def hurry(*_) -> None:
+        if sup:
+            sup.kill()
+        if not server.started:
+            raise KeyboardInterrupt
+    # timeout_graceful_shutdown: backstop for long-lived responses (e.g. a video range request) that would
+    # otherwise keep uvicorn waiting for connections to close.
+    server = _Server(uvicorn.Config(app, log_level="warning", access_log=False, lifespan="off",
+                                    timeout_graceful_shutdown=2))
+    signal.signal(signal.SIGINT, hurry)
+    signal.signal(signal.SIGTERM, hurry)
     try:
         server.run(sockets=[sock])
     finally:
