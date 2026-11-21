@@ -1,0 +1,86 @@
+"""Per-frame detector schedule (cadence) for a preset.
+
+Base numbers come from common.presets.PRESETS (frozen); DETECT_OVERRIDES holds the P13-measured choices that
+differ from them (reported as a contract change request) plus scheduling knobs the frozen table has no field
+for: stagger (spread a tile pass over `every` frames: tile i runs when (n + i) % every == 0, so each image region
+is still visited every `every` frames but the per-frame cost is flat), skip_static (TileCache), lanes (CoreML
+sessions run concurrently for SCRFD tiles).
+
+"Full set" frames run every enabled pass of the preset with all tiles: frame 0, a cut and the 2 frames after it,
+frames whose global motion mag exceeds full_set_motion_px (motion.json), and without motion.json, frames whose
+thumbnail changed a lot (scene change proxy)."""
+from __future__ import annotations
+
+import copy
+
+from ..common.presets import PRESETS
+
+# P13 (see bench/p13.md in the final report): measured on the M1 at 1080p, CoreML EP.
+DETECT_OVERRIDES: dict[str, dict] = {
+    "fast": {"stagger": True, "skip_static": True, "lanes": 2},
+    "balanced": {"stagger": True, "skip_static": True, "lanes": 2},
+    "thorough": {"stagger": True, "skip_static": False, "lanes": 2},
+}
+FULL_SET_AFTER_CUT = 3          # cut frame + 2 following
+SCENE_CHANGE_MAD = 18.0         # thumbnail mean abs diff that counts as a scene change without motion.json
+
+# detector id -> (preset section, {view: preset key})
+PASSES = {
+    "scrfd10g": ("face", {"full": "full_every", "tiles": "tiles_every", "up2": "up2_every"}),
+    "rtmo_head": ("head", {"full": "full_every", "tiles": "tiles_every"}),
+    "plate_yolov9t": ("plate", {"full": "full_every", "tiles": "tiles_every"}),
+    "vision_text": ("text", {"full": "every"}),
+}
+
+
+def preset_config(name: str) -> dict:
+    cfg = copy.deepcopy(PRESETS[name])
+    for k, v in DETECT_OVERRIDES.get(name, {}).items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            cfg[k].update(v)
+        else:
+            cfg[k] = v
+    return cfg
+
+
+def frame_jobs(n: int, cfg: dict, det_ids: list[str], rects: dict[tuple[str, str], list], full_set: bool
+               ) -> dict[str, tuple[tuple[str, ...], dict]]:
+    """{det_id: (views, subsets)} to run on frame n. rects[(det_id, view)] = all tile rects of that view."""
+    out = {}
+    stagger = cfg.get("stagger", False)
+    for d in det_ids:
+        sec, views = PASSES[d]
+        views_run, subsets = [], {}
+        for v, key in views.items():
+            every = int(cfg.get(sec, {}).get(key, 0) or 0)
+            if every <= 0:
+                continue
+            if v == "full":
+                if full_set or n % every == 0:
+                    views_run.append(v)
+                continue
+            all_r = rects.get((d, v), [])
+            if not all_r:
+                continue
+            if full_set or every == 1:
+                views_run.append(v)
+            elif stagger:
+                sub = [r for i, r in enumerate(all_r) if (n + i) % every == 0]
+                if sub:
+                    views_run.append(v)
+                    subsets[v] = sub
+            elif n % every == 0:
+                views_run.append(v)
+        if views_run:
+            out[d] = (tuple(views_run), subsets)
+    return out
+
+
+def full_set_frames(n_frames: int, cuts: list[int] | None, mag: list[float] | None, thr: float) -> set[int]:
+    s = {0}
+    for c in cuts or []:
+        s.update(range(c, min(n_frames, c + FULL_SET_AFTER_CUT)))
+    for i, m in enumerate(mag or []):
+        if m > thr:
+            s.add(i)
+    return s

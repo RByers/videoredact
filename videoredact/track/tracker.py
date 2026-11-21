@@ -1,0 +1,325 @@
+"""ByteTrack-style tracker + the leak-prevention chain (ARCHITECTURE §8, PDT Q3). Pure functions over plain data.
+
+Chain per class and per shot (never across a cut):
+  1. high/low split: dets >= hi associate first (Hungarian IoU on 1.6x boxes predicted with camera motion +
+     residual velocity), dets in [apply, hi) in a second association; every unmatched det >= apply starts a track
+     (no confirmation step: an unconfirmed track is still redacted, L2)
+  2. max age 1 s (in frames, independent of the detector cadence)
+  3. co-temporal duplicate merge (IoS > 0.5 on >= 60 % of shared frames; union box)
+  4. fragment linking: B starts <= link_gap after A ends and A's prediction overlaps B's first box
+  5. gaps inside an object are filled by the plan's linear interpolation (+ motion margin at materialisation);
+     gaps > long_gap are flagged `long_gap:a-b`
+  6. explicit `pad` keys pad_s before/after (extrapolated with the track's velocity, grown with the distance,
+     clipped to the shot)
+  7. det-key compaction (drop keys reproduced by interpolation within ~1-2 % of the box size)
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Optional, Sequence
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+from ..detect.boxes import iou_matrix, ios_matrix, scale_box
+
+DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
+                long_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6)
+
+
+@dataclass
+class Trk:
+    id: int
+    cls: str
+    obs: dict = field(default_factory=dict)          # n -> (box np(4), score)
+    vel: np.ndarray = field(default_factory=lambda: np.zeros(4))
+    last_n: int = -1
+
+    @property
+    def first_n(self) -> int:
+        return min(self.obs)
+
+    def max_score(self) -> float:
+        return max(s for _, s in self.obs.values())
+
+
+class Camera:
+    """Camera motion helper over common.plan.MotionCtx (None = no motion data: identity)."""
+
+    def __init__(self, ctx=None):
+        self.ctx = ctx if ctx is not None and getattr(ctx, "C", None) is not None else None
+
+    def carry(self, box: np.ndarray, p: int, q: int) -> np.ndarray:
+        if self.ctx is None or p == q or not self.ctx.reliable(p, q):
+            return box
+        x0, y0, x1, y1 = self.ctx.warp((p, *box), p, q)
+        return np.array([x0, y0, x1, y1])
+
+
+def _predict(t: Trk, n: int, cam: Camera) -> np.ndarray:
+    b = cam.carry(t.obs[t.last_n][0], t.last_n, n)
+    return b + t.vel * (n - t.last_n)
+
+
+def _update(t: Trk, n: int, box: np.ndarray, score: float, cam: Camera) -> None:
+    dt = max(1, n - t.last_n)
+    carried = cam.carry(t.obs[t.last_n][0], t.last_n, n)
+    dv = (box - carried) / dt
+    size = max(box[2] - box[0], box[3] - box[1], 1.0)
+    dv = np.clip(dv, -0.5 * size, 0.5 * size)
+    t.vel = 0.6 * t.vel + 0.4 * dv if len(t.obs) > 1 else dv
+    t.obs[n] = (box, score)
+    t.last_n = n
+
+
+def _associate(tracks: list[Trk], dets: list, n: int, thr: float, scale: float, cam: Camera):
+    if not tracks or not dets:
+        return [], list(range(len(tracks))), list(range(len(dets)))
+    pb = [scale_box(_predict(t, n, cam), scale) for t in tracks]
+    db = [scale_box(d[0], scale) for d in dets]
+    m = iou_matrix(pb, db)
+    r, c = linear_sum_assignment(-m)
+    matches = [(i, j) for i, j in zip(r, c) if m[i, j] >= thr]
+    mi, mj = {i for i, _ in matches}, {j for _, j in matches}
+    return matches, [i for i in range(len(tracks)) if i not in mi], [j for j in range(len(dets)) if j not in mj]
+
+
+def bytetrack(frames: Sequence[tuple[int, list]], fps: float, apply_thr: float, cls: str, p: dict,
+              cam: Camera, next_id: list[int]) -> list[Trk]:
+    """frames: [(n, [(box np4, score), ...])] for ONE shot, sorted by n, only frames the detector ran on."""
+    hi = max(p["hi"], apply_thr)
+    max_age = max(1, int(round(p["max_age_s"] * fps)))
+    active: list[Trk] = []
+    done: list[Trk] = []
+    for n, dets in frames:
+        dets = [d for d in dets if d[1] >= apply_thr]
+        high = [d for d in dets if d[1] >= hi]
+        low = [d for d in dets if d[1] < hi]
+        m, ut, ud = _associate(active, high, n, p["iou_hi"], p["match_scale"], cam)
+        for i, j in m:
+            _update(active[i], n, high[j][0], high[j][1], cam)
+        rest = [active[i] for i in ut]
+        new = [high[j] for j in ud]
+        m2, _, ud2 = _associate(rest, low, n, p["iou_lo"], p["match_scale"], cam)
+        for i, j in m2:
+            _update(rest[i], n, low[j][0], low[j][1], cam)
+        new += [low[j] for j in ud2]               # low dets also start tracks (recall first)
+        for box, score in new:
+            t = Trk(id=next_id[0], cls=cls)
+            next_id[0] += 1
+            t.obs[n] = (box, score)
+            t.last_n = n
+            active.append(t)
+        still = []
+        for t in active:
+            (done if n - t.last_n > max_age else still).append(t)
+        active = still
+    return done + active
+
+
+def merge_duplicates(tracks: list[Trk], p: dict) -> tuple[list[Trk], int]:
+    byf: dict[int, list] = {}
+    for t in tracks:
+        for n, (b, _) in t.obs.items():
+            byf.setdefault(n, []).append((t.id, b))
+    ok: dict[tuple, int] = {}
+    shared: dict[tuple, int] = {}
+    for n, lst in byf.items():
+        if len(lst) < 2:
+            continue
+        ids = [i for i, _ in lst]
+        m = ios_matrix([b for _, b in lst], [b for _, b in lst])
+        iu = iou_matrix([b for _, b in lst], [b for _, b in lst])
+        for x in range(len(lst)):
+            for y in range(x + 1, len(lst)):
+                if m[x, y] <= 0.05:
+                    continue
+                k = (min(ids[x], ids[y]), max(ids[x], ids[y]))
+                shared[k] = shared.get(k, 0) + 1
+                # IoS alone would merge a small face inside a big head box of another class; same class here, and
+                # require a minimum IoU so a tiny face next to a large one is not swallowed
+                if m[x, y] > p["dup_ios"] and iu[x, y] > 0.2:
+                    ok[k] = ok.get(k, 0) + 1
+    by_id = {t.id: t for t in tracks}
+    # count every frame both tracks exist (not just overlapping frames) for the fraction
+    alive = {t.id: set(t.obs) for t in tracks}
+    parent: dict[int, int] = {}
+
+    def root(i: int) -> int:
+        while i in parent:
+            i = parent[i]
+        return i
+    merges = 0
+    for k, c in sorted(ok.items(), key=lambda kv: -kv[1]):
+        both = len(alive[k[0]] & alive[k[1]])
+        if c >= 2 and c >= p["dup_frac"] * both:
+            ra, rb = root(k[0]), root(k[1])
+            if ra != rb:
+                parent[rb] = ra
+                merges += 1
+    for i in sorted(parent):
+        a, b = by_id[root(i)], by_id[i]
+        for n, (bb, sc) in b.obs.items():
+            if n not in a.obs:
+                a.obs[n] = (bb, sc)
+            else:
+                ab, asc = a.obs[n]
+                a.obs[n] = (np.array([min(ab[0], bb[0]), min(ab[1], bb[1]), max(ab[2], bb[2]), max(ab[3], bb[3])]),
+                            max(asc, sc))
+        a.last_n = max(a.obs)
+    return [t for t in tracks if t.id not in parent], merges
+
+
+def _end_velocity(t: Trk, at_end: bool, k: int = 5) -> np.ndarray:
+    ns = sorted(t.obs)
+    seq = ns[-k:] if at_end else ns[:k]
+    if len(seq) < 2:
+        return np.zeros(4)
+    return (t.obs[seq[-1]][0] - t.obs[seq[0]][0]) / max(1, seq[-1] - seq[0])
+
+
+def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple[list[Trk], int]:
+    gap_max = max(1, int(round(p["link_gap_s"] * fps)))
+    starts: dict[int, list[Trk]] = {}
+    for b in tracks:
+        starts.setdefault(b.first_n, []).append(b)
+    start_ns = sorted(starts)
+    cands = []
+    for a in tracks:
+        ea = a.last_n
+        va = _end_velocity(a, True)
+        i0 = np.searchsorted(start_ns, ea + 1)
+        for sn in start_ns[i0:]:
+            g = sn - ea
+            if g > gap_max:
+                break
+            for b in starts[sn]:
+                if b is a or b.cls != a.cls:
+                    continue
+                pa = cam.carry(a.obs[ea][0], ea, sn) + va * g
+                fb = b.obs[sn][0]
+                ov = iou_matrix([scale_box(pa, 2.0)], [scale_box(fb, 2.0)])[0, 0]
+                sa = max(a.obs[ea][0][2] - a.obs[ea][0][0], 1.0)
+                sb = max(fb[2] - fb[0], 1.0)
+                if ov > 0.2 and 0.5 < sb / sa < 2.0:
+                    cands.append((g, -ov, a.id, b.id))
+    by_id = {t.id: t for t in tracks}
+    parent: dict[int, int] = {}
+    used_end, used_start = set(), set()
+    for g, _, ai, bi in sorted(cands):
+        if ai in used_end or bi in used_start:
+            continue
+        used_end.add(ai)
+        used_start.add(bi)
+        parent[bi] = ai
+
+    def root(i: int) -> int:
+        while i in parent:
+            i = parent[i]
+        return i
+    for bi in sorted(parent, key=lambda i: by_id[i].first_n):
+        a, b = by_id[root(bi)], by_id[bi]
+        a.obs.update(b.obs)
+        a.last_n = max(a.obs)
+        a.vel = b.vel
+    return [t for t in tracks if t.id not in parent], len(parent)
+
+
+def compact(keys: list[list], tol_frac: float) -> list[list]:
+    """Drop det keys whose box is reproduced by linear interpolation between the kept neighbours within
+    max(1 px, tol_frac x box size). Keys adjacent to gaps and non-det keys are always kept."""
+    if len(keys) <= 2 or tol_frac <= 0:
+        return keys
+    def fits(i: int, j: int) -> bool:
+        a, b = keys[i], keys[j]
+        for m in range(i + 1, j):
+            k = keys[m]
+            t = (k[0] - a[0]) / (b[0] - a[0])
+            tol = max(1.0, tol_frac * max(k[3] - k[1], k[4] - k[2]))
+            if any(abs(a[c] + t * (b[c] - a[c]) - k[c]) > tol for c in range(1, 5)):
+                return False
+        return True
+
+    out = [keys[0]]
+    i = 0
+    while i < len(keys) - 1:
+        best = i + 1
+        while best + 1 < len(keys) and keys[i + 1][0] - keys[i][0] <= 3:
+            c = best + 1
+            # only drop keys inside a dense run of det keys (cadence gaps <= 3 frames; never across a real gap)
+            if keys[c][0] - keys[c - 1][0] > 3 or keys[c][5] != "det" or keys[c - 1][5] != "det":
+                break
+            if not fits(i, c):
+                break
+            best = c
+        out.append(keys[best])
+        i = best
+    return out
+
+
+def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps: float, p: dict
+                ) -> tuple[list[list], list[str]]:
+    """Track -> sorted keys (det + pad) and flags (long_gap, edge_start, edge_end)."""
+    ns = sorted(t.obs)
+    keys = [[n, *[round(float(v), 2) for v in t.obs[n][0]], "det", round(float(t.obs[n][1]), 4)] for n in ns]
+    flags = []
+    lg = max(2, int(round(p["long_gap_s"] * fps)))
+    for a, b in zip(ns, ns[1:]):
+        if b - a > lg:
+            flags.append(f"long_gap:{a}-{b}")
+    keys = compact(keys, p["compact_tol"])
+    pad = max(0, int(round(p["pad_s"] * fps)))
+
+    def padded(box: np.ndarray, v: np.ndarray, d: int) -> list[float]:
+        b = box + v * d
+        w, h = b[2] - b[0], b[3] - b[1]
+        g = p["pad_grow"] * (d / max(pad, 1))
+        b = np.array([b[0] - g * w / 2, b[1] - g * h / 2, b[2] + g * w / 2, b[3] + g * h / 2])
+        # keep the box near the frame (it may leave it; materialise clips)
+        b[[0, 2]] = np.clip(b[[0, 2]], -w, width + w)
+        b[[1, 3]] = np.clip(b[[1, 3]], -h, height + h)
+        if b[2] - b[0] < 2 or b[3] - b[1] < 2:
+            b = box
+        return [round(float(x), 2) for x in b]
+    edge = lambda b: b[0] <= 0.02 * width or b[1] <= 0.02 * height or b[2] >= 0.98 * width or b[3] >= 0.98 * height
+    if edge(t.obs[ns[0]][0]):
+        flags.append("edge_start")
+    if edge(t.obs[ns[-1]][0]):
+        flags.append("edge_end")
+    if pad:
+        d0 = min(pad, ns[0] - shot[0])
+        if d0 > 0:
+            keys.insert(0, [ns[0] - d0, *padded(t.obs[ns[0]][0], -_end_velocity(t, False), d0), "pad", 0.0])
+        d1 = min(pad, shot[1] - ns[-1])
+        if d1 > 0:
+            keys.append([ns[-1] + d1, *padded(t.obs[ns[-1]][0], _end_velocity(t, True), d1), "pad", 0.0])
+    return keys, flags
+
+
+def shots(n_frames: int, cuts: Optional[Sequence[int]]) -> list[tuple[int, int]]:
+    edges = [0] + sorted(c for c in (cuts or []) if 0 < c < n_frames) + [n_frames]
+    return [(a, b - 1) for a, b in zip(edges, edges[1:]) if b > a]
+
+
+def track_class(frames: dict[int, list], n_frames: int, fps: float, cls: str, apply_thr: float,
+                cuts: Optional[Sequence[int]], cam: Camera, width: float, height: float, p: dict | None = None,
+                next_id: list[int] | None = None) -> tuple[list[dict], dict]:
+    """frames: {n: [(box, score), ...]} (frames the detector ran on). Returns objects
+    [{cls, keys, flags, max_score, n_det, shot, first, last}] and stats."""
+    p = {**DEFAULTS, **(p or {})}
+    next_id = next_id if next_id is not None else [1]
+    objs, st = [], {"raw_tracks": 0, "dup_merges": 0, "links": 0}
+    for shot in shots(n_frames, cuts):
+        fr = [(n, [(np.asarray(b, float), s) for b, s in frames[n]]) for n in sorted(frames)
+              if shot[0] <= n <= shot[1]]
+        trs = bytetrack(fr, fps, apply_thr, cls, p, cam, next_id)
+        st["raw_tracks"] += len(trs)
+        trs, k = merge_duplicates(trs, p)
+        st["dup_merges"] += k
+        trs, k = link_fragments(trs, fps, p, cam)
+        st["links"] += k
+        for t in trs:
+            keys, flags = object_keys(t, shot, width, height, fps, p)
+            objs.append({"cls": cls, "keys": keys, "flags": flags, "max_score": round(t.max_score(), 4),
+                         "n_det": len(t.obs), "shot": shot, "first": min(t.obs), "last": max(t.obs)})
+    return objs, st

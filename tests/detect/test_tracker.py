@@ -1,0 +1,152 @@
+"""Tracker + leak-prevention chain on synthetic detections (no media, no models)."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from videoredact.common.plan import MotionCtx, materialise
+from videoredact.common import presets
+from videoredact.contracts.models import Settings
+from videoredact.detect.boxes import ios_matrix, iou_matrix, make_tiles, merge_dets, nms
+from videoredact.track.review import build_review, object_risk
+from videoredact.track.tracker import Camera, compact, shots, track_class
+
+W, H, FPS = 640, 360, 30.0
+
+
+def _plan(objs):
+    rp = presets.default_render_params(Settings()).model_dump(mode="json")
+    return {"rev": 0, "video": {"width": W, "height": H, "n_frames": 200, "fps": [30, 1]}, "render": rp,
+            "objects": [{"id": f"t{i}", "cls": o["cls"], "origin": "detector", "enabled": True, "keys": o["keys"],
+                         "span": None, "follow": "none"} for i, o in enumerate(objs)]}
+
+
+def moving_face(n, x0=100.0, vx=3.0, y0=100.0, size=40.0):
+    x = x0 + vx * n
+    return (x, y0, x + size, y0 + size)
+
+
+def test_single_track_with_gap_and_pads():
+    frames = {n: ([(moving_face(n), 0.9)] if not 40 <= n < 55 else []) for n in range(10, 100)}
+    objs, st = track_class(frames, 200, FPS, "face", 0.3, None, Camera(), W, H)
+    assert len(objs) == 1, objs
+    o = objs[0]
+    kinds = [k[5] for k in o["keys"]]
+    assert kinds[0] == "pad" and kinds[-1] == "pad"
+    assert o["keys"][0][0] == 0 and o["keys"][-1][0] == 99 + 15        # pre-pad clipped to the clip start
+    assert any(f.startswith("long_gap:39-55") for f in o["flags"])
+    ns = [k[0] for k in o["keys"]]
+    assert ns == sorted(set(ns))
+    # compaction kept far fewer keys than detections (linear motion)
+    assert len(o["keys"]) < 20 and o["n_det"] == 75
+
+
+def test_every_detection_is_covered_by_the_plan():
+    """L2: every detection >= threshold belongs to an object; its materialised box covers the detection."""
+    rng = np.random.default_rng(1)
+    frames = {}
+    for n in range(0, 120):
+        d = []
+        for k in range(4):
+            if rng.random() < 0.7:
+                b = moving_face(n, 50 + 140 * k, rng.normal(1.5, 0.3), 60 + 40 * k, 20 + 8 * k)
+                b = [v + rng.normal(0, 1.0) for v in b]
+                b = (max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3]))      # detectors clip to the frame
+                if b[2] - b[0] >= 2:
+                    d.append((b, float(rng.uniform(0.3, 0.95))))
+        if rng.random() < 0.1:   # random false positive
+            x, y = rng.uniform(0, W - 30), rng.uniform(0, H - 30)
+            d.append(((x, y, x + 25, y + 25), 0.35))
+        frames[n] = d
+    objs, _ = track_class(frames, 120, FPS, "face", 0.3, [60], Camera(), W, H)
+    plan = _plan(objs)
+    for n, dets in frames.items():
+        boxes = [b[:4] for b in materialise(plan, n)]
+        for b, s in dets:
+            assert boxes and ios_matrix([b], boxes).max() > 0.99, (n, b)
+
+
+def test_never_links_across_cut():
+    frames = {n: [(moving_face(n, 100, 1.0), 0.9)] for n in range(0, 100)}
+    objs, _ = track_class(frames, 100, FPS, "face", 0.3, [50], Camera(), W, H)
+    assert len(objs) == 2
+    a, b = sorted(objs, key=lambda o: o["first"])
+    assert a["keys"][-1][0] <= 49 and b["keys"][0][0] >= 50     # pads clipped to the shot
+    assert shots(100, [50]) == [(0, 49), (50, 99)]
+
+
+def test_low_score_second_association_and_fragment_link():
+    frames = {}
+    for n in range(0, 60):
+        s = 0.9 if n % 10 else 0.35          # every 10th detection is weak -> second association
+        frames[n] = [(moving_face(n, 100, 2.0), s)] if not 20 <= n < 35 else []
+    objs, st = track_class(frames, 60, FPS, "face", 0.3, None, Camera(), W, H)
+    assert len(objs) == 1                    # 15-frame gap bridged (max age 1 s / link 1.5 s)
+
+
+def test_duplicate_merge():
+    frames = {n: [(moving_face(n), 0.9), ((moving_face(n)[0] + 2, 102, moving_face(n)[2] + 2, 141), 0.5)]
+              for n in range(0, 40)}
+    objs, st = track_class(frames, 40, FPS, "face", 0.3, None, Camera(), W, H)
+    assert len(objs) == 1 and st["dup_merges"] >= 0
+
+
+def test_camera_motion_prediction_keeps_identity():
+    # camera pans 12 px/frame; a static-in-world face moves with it; detections only every 3rd frame
+    T = [(1, 0, 0, 0, 1, 0)] + [(1, 0, 12.0, 0, 1, 0)] * 59
+    cam = Camera(MotionCtx([12.0] * 60, T, [1.0] * 60, []))
+    frames = {n: [(moving_face(n, 10, 12.0, size=20), 0.9)] for n in range(0, 40, 3)}
+    objs, _ = track_class(frames, 60, FPS, "face", 0.3, None, cam, 2000, H)
+    assert len(objs) == 1
+
+
+def test_compact_keeps_gaps_and_tolerance():
+    keys = [[n, 10.0 + n, 10.0, 50.0 + n, 50.0, "det", 0.9] for n in range(0, 20)]
+    keys += [[n, 10.0 + n, 10.0, 50.0 + n, 50.0, "det", 0.9] for n in range(30, 40)]
+    c = compact(keys, 0.02)
+    assert [k[0] for k in c] == [0, 19, 30, 39]
+    wobble = [[n, 10.0 + (5 if n == 7 else 0), 10.0, 50.0, 50.0, "det", 0.9] for n in range(0, 15)]
+    assert 7 in [k[0] for k in compact(wobble, 0.02)]
+
+
+def test_review_items_and_risk():
+    objs = [{"id": "t1", "cls": "face", "keys": [[0, 0, 0, 10, 10, "det", 0.9], [50, 0, 0, 10, 10, "det", 0.9]],
+             "max_score": 0.9, "n_det": 40, "flags": ["lost_end", "long_gap:10-50"]},
+            {"id": "t2", "cls": "face", "keys": [[5, 0, 0, 10, 10, "det", 0.35]], "max_score": 0.35, "n_det": 1,
+             "flags": ["low_score"]},
+            {"id": "t3", "cls": "head", "keys": [[5, 0, 0, 10, 10, "det", 0.6]], "max_score": 0.6, "n_det": 6,
+             "flags": ["no_face_head"]}]
+    for o in objs:
+        o["risk"] = object_risk(o, 30)
+    assert objs[0]["risk"] > objs[1]["risk"] > 0
+    items = build_review(objs, 100, 30.0, {"cuts": "unknown", "candidates": [
+        {"n0": 3, "n1": 9, "box": [1, 2, 3, 4], "score": 0.2, "dets": 4}]})
+    kinds = [(i.prio, i.kind) for i in items]
+    assert ("P1", "no_cut_info") in kinds and ("P1", "track_lost") in kinds and ("P1", "long_gap") in kinds
+    assert ("P3", "low_score") in kinds and ("P3", "candidate") in kinds and ("P2", "no_face_head") in kinds
+    prios = [i.prio for i in items]
+    assert prios == sorted(prios)
+    assert len({i.id for i in items}) == len(items)
+
+
+def test_boxes_helpers():
+    b = [[0, 0, 10, 10], [1, 1, 11, 11], [50, 50, 60, 60], [2, 2, 5, 5]]
+    assert iou_matrix(b, b).shape == (4, 4)
+    keep = nms(b, [0.9, 0.8, 0.7, 0.6], 0.4, ios_thr=0.8)
+    assert keep == [0, 2]
+    m = merge_dets([[0, 0, 100, 100, 0.9, "face"], [0, 0, 60, 100, 0.95, "face"], [300, 0, 340, 40, 0.5, "face"]])
+    assert len(m) == 2 and any(d[2] == 100 and d[4] == 0.95 for d in m)   # union kept, best score
+    tiles = make_tiles(1920, 1080, 640, 0.25)
+    cover = np.zeros((1080, 1920), bool)
+    for x0, y0, x1, y1 in tiles:
+        cover[y0:y1, x0:x1] = True
+        assert x1 - x0 == 640 and y1 - y0 == 640
+    assert cover.all() and len(tiles) == 8
+    assert make_tiles(300, 200, 640) == [(0, 0, 300, 200)]
+
+
+@pytest.mark.parametrize("thr", [0.3, 0.7])
+def test_apply_threshold_respected(thr):
+    frames = {n: [(moving_face(n), 0.5)] for n in range(0, 20)}
+    objs, _ = track_class(frames, 20, FPS, "face", thr, None, Camera(), W, H)
+    assert (len(objs) == 1) == (thr <= 0.5)
