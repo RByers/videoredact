@@ -259,7 +259,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `GET /api/health` | | `{ok, version, noncommercial: true, worker: {alive, pid, heartbeat, current}}` |
 | `GET /api/licenses` | | `licenses.json` |
 | `GET /api/presets` | | `presets.presets_public()`: `{presets: {id: {label, description, head_fallback_default}}, classes: CLASS_CATALOG, defaults: Settings}` |
-| `GET /api/hygiene` | | `export.hygiene_audit(W)` |
+| `GET /api/hygiene` | | `export.hygiene_audit(W)` = `{"checks": [{id, status: pass/warn/fail, detail}]}` (integration) |
 | `GET /api/volumes` | | `[Volume]` mounted under `/Volumes` (+ free space of W as `{path: W}` entry last) |
 | `GET /api/files?root=<abs>&depth=3` | | `[FileEntry]` (root must be under `/Volumes` or `$HOME`; skips hidden and `._*`) |
 | `POST /api/probe` | `ProbeRequest` | `[FileProbe]` |
@@ -291,7 +291,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `GET /api/jobs/{jid}/review` | | `{items: [ReviewItem + {visited, resolution}]}` sorted P0..P3, then n0 (incl. verify residuals as P0) |
 | `POST /api/jobs/{jid}/review/visit` | `VisitRequest` | `{ok: true}` |
 | `GET /api/jobs/{jid}/verify` | | `VerifyReport` (404 if none); header `X-Verify-Current: 1|0` (§5.8) |
-| `POST /api/jobs/{jid}/export` | `ExportRequest` | `JobSummary` (export queued); 409 if the gate is already known to fail |
+| `POST /api/jobs/{jid}/export` | `ExportRequest` | `JobSummary` (export queued); 409 `export_gate` with the reasons of `export.check_gate` (the ONE gate: verify not `fail`, render+plan sha current, every residual cluster (`verify.residual_clusters`, ids `verify.residual_item_id`) and P0 item resolved, every P1 visited, source hash) when a current verify report exists; `dest_dir` must exist (integration) |
 `JobSummary.eta_s` / `finish_at` and `BatchSummary.eta_s`: server ETA service = remaining queued stages' estimates
 (calibration × history factor) + running stage `(total − done) / rate` from progress.json.
 
