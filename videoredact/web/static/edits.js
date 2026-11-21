@@ -89,10 +89,30 @@ export const setLabel = (id, label) => sendOps([{ op: "set", id, label }]);
 export const setCls = (id, cls) => sendOps([{ op: "set", id, cls }]);
 export const setFollow = (id, follow) => sendOps([{ op: "set", id, follow }]);
 export const setSpan = (id, n0, n1) => sendOps([{ op: "span", id, n0: Math.max(0, Math.min(n0, n1)), n1: Math.min(S.N - 1, Math.max(n0, n1)) }]);
-export const commitBox = (id, n, box) => sendOps([{ op: "key", id, key: newKey(n, box) }]);
+// A manual key on a tracked (follow-object) region means the tracker went wrong from here on: drop its
+// tracker keys ("det"/"prop") after n, up to the next operator ("manual") key, in the same undoable request.
+// The box then holds / interpolates from the new key; T re-tracks from it.
+export function staleTrackKeys(o, n) {
+  if (!o || o.follow !== "object") return [];
+  const out = [];
+  for (const k of o.keys) {
+    if (k[0] <= n) continue;
+    if (k[5] === "manual") break;
+    out.push(k[0]);
+  }
+  return out;
+}
+function putManualKey(o, id, n, box) {
+  const drop = staleTrackKeys(o, n);
+  const ops = [{ op: "key", id, key: newKey(n, box) }, ...drop.map(m => ({ op: "del_key", id, n: m }))];
+  const p = sendOps(ops, drop.length ? { note: "manual key; clear tracking after" } : {});
+  if (drop.length) p.then(r => { if (r) toast(`Cleared ${drop.length} tracked keyframe(s) after frame ${n}; press T to re-track from here`, "info", 5000); });
+  return p;
+}
+export const commitBox = (id, n, box) => putManualKey(objById(id), id, n, box);
 export function addKeyHere(o, n = S.frame) {
   const r = curRaw(o, n); if (!r) { toast("Frame is outside this object's span", "warn"); return; }
-  return sendOps([{ op: "key", id: o.id, key: newKey(n, r.slice(0, 4)) }]);
+  return putManualKey(o, o.id, n, r.slice(0, 4));
 }
 export const delKey = (id, n) => sendOps([{ op: "del_key", id, n }]);
 export const deleteObject = id => sendOps([{ op: "delete", id }]);
