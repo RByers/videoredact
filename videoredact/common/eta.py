@@ -17,7 +17,9 @@ from ..contracts.models import Calibration, Estimate, FileEstimate, FileProbe, O
 from .jsonio import append_jsonl, atomic_write_json
 from .presets import class_enabled, head_fallback, stage_enabled
 
-_FACE = {"fast": 0.107, "balanced": 0.147, "thorough": 0.509}
+# s per Mpx-frame; measured on the M1 at 1080p (WS-DETECT): total detect fast 172 ms, balanced 1174, thorough
+# 2104 per frame incl. the preset's default head pass (extra_cost head_*), i.e. ~5 / 35 / 63 machine-min per video-min
+_FACE = {"fast": 0.083, "balanced": 0.441, "thorough": 0.764}
 _COMMON = {"ingest": 0.005, "motion": 0.002, "track": 0.0005, "plan": 0.0002, "render": 0.0035,
            "verify": 0.13, "export": 0.0005}
 

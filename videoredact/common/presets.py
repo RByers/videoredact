@@ -25,28 +25,31 @@ MODELS = {   # id -> file in models/, sha256 (also in scripts/deps.lock), licenc
 # tiles = 640 px tiles 25% overlap, up2 = 320 px tiles upscaled 2x. head = RTMO-m -> keypoint head boxes.
 PRESETS: dict[str, dict] = {
     "fast": {
-        "label": "Fast", "description": "Large/medium faces. No head fallback. ~0.22 s per 1080p frame [A].",
+        "label": "Fast", "description": "Large/medium faces. No head fallback. ~0.17 s per 1080p frame (~5 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 3, "up2_every": 0},            # 56 + 497/3
         "head": {"default_on": False, "full_every": 2, "tiles_every": 0},       # used only if forced on
         "plate": {"full_every": 3, "tiles_every": 3},
         "text": {"every": 15},
         "full_set_motion_px": 16.0,
+        "stagger": True, "skip_static": True, "lanes": 2,
     },
     "balanced": {
-        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.57 s/frame [A].",
-        "face": {"full_every": 1, "tiles_every": 2, "up2_every": 0},            # 56 + 497/2
+        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~1.2 s per 1080p frame (~35 machine-min per video-min) [M].",
+        "face": {"full_every": 1, "tiles_every": 2, "up2_every": 6},            # 56 + 497/2 + 2x tiles staggered /6 (P13)
         "head": {"default_on": True, "full_every": 2, "tiles_every": 6},        # 132/2 + 1170/6
         "plate": {"full_every": 1, "tiles_every": 3},
         "text": {"every": 10},
         "full_set_motion_px": 8.0,
+        "stagger": True, "skip_static": True, "lanes": 2,
     },
     "thorough": {
-        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~1.45 s/frame [A].",
-        "face": {"full_every": 1, "tiles_every": 1, "up2_every": 4},            # 56 + 497 + ~2000/4
+        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~2.1 s per 1080p frame (~63 machine-min per video-min: 10 min of video does NOT fit in one night) [M].",
+        "face": {"full_every": 1, "tiles_every": 1, "up2_every": 2},            # 56 + 497 + ~2000/2 (P13)
         "head": {"default_on": True, "full_every": 1, "tiles_every": 3},        # 132 + 1170/3
         "plate": {"full_every": 1, "tiles_every": 1},
         "text": {"every": 5},
         "full_set_motion_px": 8.0,
+        "stagger": True, "skip_static": False, "lanes": 2,
     },
 }
 FACE_STORE_THRESHOLD = 0.1           # candidates kept for the "possible face" layer

@@ -20,11 +20,7 @@ from ..common.presets import PRESETS
 # costs nothing and helps small faces; a sparse staggered 2x-tile pass is the cheapest large recall gain
 # (street 1080p, ref >= 0.3: balanced 86.4 % -> 97.8 %, ref >= 0.5: 98.2 -> 99.6 %) for ~+350 ms/frame;
 # thorough with 2x tiles every 2nd frame reaches 99.2 / 99.9 % (the common table's up2 every 4th: 95.2 / 99.7 %).
-DETECT_OVERRIDES: dict[str, dict] = {
-    "fast": {"stagger": True, "skip_static": True, "lanes": 2},
-    "balanced": {"face": {"up2_every": 6}, "stagger": True, "skip_static": True, "lanes": 2},
-    "thorough": {"face": {"up2_every": 2}, "stagger": True, "skip_static": False, "lanes": 2},
-}
+DETECT_OVERRIDES: dict[str, dict] = {}   # P13 choices are folded into common.presets.PRESETS (integration)
 FULL_SET_AFTER_CUT = 3          # cut frame + 2 following
 SCENE_CHANGE_MAD = 18.0         # thumbnail mean abs diff that counts as a scene change without motion.json
 
