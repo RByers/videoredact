@@ -42,6 +42,7 @@ def test_clean_render_passes(builder, name):
     rep = report(job)
     non_redetect_clean(rep)
     assert rep.validator["independent"] and rep.validator["model"].startswith("face_detection_yunet")
+    assert rep.validator["backend"] in ("CoreML", "CPU (cv2)")
     assert rep.plan_sha256 == sha256_json(read_model(job.plan, PlanDoc))
     assert rep.render_sha256 == sha256_file(job.render_out)
     validate_file(job.verify_report)

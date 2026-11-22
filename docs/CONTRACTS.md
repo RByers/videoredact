@@ -195,7 +195,7 @@ faces are informational (`validator.informational`), since the operator decides 
 `render/meta.json` (`RenderMeta`): `{sha256, plan_rev, plan_sha256, codec, frames, elapsed_s}` — `plan_sha256 =
 common.jsonio.sha256_json(plan)`. `verify/report.json` (`VerifyReport`): `{status pass|warn|fail, render_sha256,
 plan_rev, plan_sha256, checks:[{id, status, detail, frames}], residuals:[{n, box, score, covered}], validator:{model,
-threshold, independent}, incremental}`; check ids `frames pts coverage pixelate fidelity container metadata bytescan
+threshold, independent, backend ("CoreML" | "CPU (cv2)"), ...}, incremental}`; check ids `frames pts coverage pixelate fidelity container metadata bytescan
 audio redetect`. `fidelity` and `redetect` are advisory (always `pass`, findings in `detail` /
 `validator.informational`), as are source-string hits in `bytescan`; the other checks gate. A report is **current** iff its `render_sha256` and `plan_sha256` match `render/meta.json` and the
 current plan. `export/manifest.json` (`ExportManifest`).

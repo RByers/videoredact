@@ -17,7 +17,7 @@ import numpy as np
 
 from .backends import Detector, SessionPool, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, merge_dets, nms
-from .onnx_edit import fix_input_dims
+from ..common.onnx_edit import fix_input_dims
 
 SIZE = 640
 STRIDES = (8, 16, 32)

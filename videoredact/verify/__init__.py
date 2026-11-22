@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from pathlib import Path
 from typing import Optional
@@ -315,6 +316,25 @@ def _psnr_outside(sp0: np.ndarray, op0: np.ndarray, boxes: list[tuple], peak: in
     return 99.0 if mse < 1e-9 else 10 * math.log10(peak * peak / mse)
 
 
+def _file_checks(job: JobPaths, out_path: Path, src: Path, src_probe: dict, plan: PlanDoc, dims: tuple[int, int]):
+    """Whole-file checks of the output (no per-frame state): container whitelist, exiftool, raw byte scan, audio.
+    -> (container fails, container warns, output probe, exiftool fails, exiftool lines, bytescan hits,
+    (audio fails, audio warns, audio info))."""
+    cf, cwarn, oprobe = hygiene.container_check(out_path, src_probe, plan.audio.mode, dims, src)
+    ef, n_ex = hygiene.exiftool_check(out_path)
+    names = [Path(src).stem]
+    try:
+        from ..common.jobs import load_job
+        jd = load_job(job)
+        names += [jd.source.name, Path(jd.source.name).stem, jd.label] + ([jd.source.volume.split("/")[-1]]
+                                                                         if jd.source.volume else [])
+    except Exception:  # noqa: BLE001
+        pass
+    scan = hygiene.bytescan(out_path, hygiene.source_needles(src_probe, sorted(set(names))))
+    audio = hygiene.audio_check(src, out_path, src_probe, oprobe, plan.audio.mode, [(a, b) for a, b in plan.audio.mute])
+    return cf, cwarn, oprobe, ef, n_ex, list(scan), audio
+
+
 # ------------------------------------------------------------------------------------------------ stage
 def _load_cache(job: JobPaths, ident: dict) -> Optional[dict]:
     p = job.verify_dir / "redetect_cache.json"
@@ -368,7 +388,11 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     rot = stream_rotation(sv)
     cw, ch = int(sv["width"]), int(sv["height"])
     W, H = (ch, cw) if rot in (90, 270) else (cw, ch)
-    src_ts = _src_timestamps(src, sv)
+    # whole-file work (ffprobe per-frame timestamps, container / exiftool / byte scan / audio) runs in the background
+    # while the frame loop runs; its findings are applied after the loop in the same order as before
+    bg = ThreadPoolExecutor(2, thread_name_prefix="verify-file")
+    f_ts = bg.submit(_src_timestamps, src, sv)
+    f_files = bg.submit(_file_checks, job, out_path, src, src_probe, plan, (W, H))
     full_range = (sv.get("color_range") == "pc") or str(sv.get("pix_fmt", "")).startswith("yuvj")
     tenbit = "10" in str(sv.get("pix_fmt", "")) or int(sv.get("bits_per_raw_sample") or 8) > 8
     raw_fmt = "yuv420p10le" if tenbit else ("yuvj420p" if full_range else "yuv420p")
@@ -426,6 +450,18 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                 x0, y0, x1, y1 = display_box_to_planes(b, index, W, H)
                 if x1 > x0 and y1 > y0:
                     boxes.append((x0, y0, x1, y1, b[4]))
+            # re-detection starts first: it runs on the validator's worker thread while the pixel checks run here
+            rects = [(b[0], b[1], b[2], b[3]) for b in boxes]
+            fut = dets = None
+            if yn is not None:
+                old = old_frames.get(str(n))
+                if use_cache and old is not None and not _shrank(old["b"], rects):
+                    dets = old["d"]
+                    inherited += 1
+                else:
+                    bgr = ofr.to_ndarray(format="bgr24") if ofmt == "yuv420p" else \
+                        ofr.reformat(format="bgr24").to_ndarray()
+                    fut = yn.submit(bgr, n)
             if boxes:
                 ref = [p.copy() for p in sp]
                 paint_planes(ref, [(b[0], b[1], b[2], b[3], b[4]) for b in boxes], block_px, 10 if tenbit else 8,
@@ -438,15 +474,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                 psnr_bad += 1
                 acc.fail("fidelity", f"outside-box luma PSNR {ps:.1f} dB < {PSNR_MIN} dB (first frame {n})", n)
             if yn is not None:
-                rects = [(b[0], b[1], b[2], b[3]) for b in boxes]
-                old = old_frames.get(str(n))
-                if use_cache and old is not None and not _shrank(old["b"], rects):
-                    dets = old["d"]
-                    inherited += 1
-                else:
-                    bgr = ofr.to_ndarray(format="bgr24") if ofmt == "yuv420p" else \
-                        ofr.reformat(format="bgr24").to_ndarray()
-                    dets = [[round(float(v), 2) for v in d] for d in yn.detect(bgr, n)]
+                if fut is not None:
+                    dets = [[round(float(v), 2) for v in d] for d in fut.result()]
                     redetected += 1
                 cache_out["frames"][str(n)] = {"b": [list(r) for r in rects], "d": dets}
                 for d in dets:
@@ -458,11 +487,17 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
             progress(n + 1, index.n_frames + 1, "verify")
     except BaseException:
         srcit.close()                       # kills the ffmpeg child; never drain a whole video on cancel/error
+        bg.shutdown(wait=False, cancel_futures=True)
         raise
     finally:
+        if yn is not None:
+            yn.close()
         oc.close()
     n_src_extra = sum(1 for _ in srcit)
     n_out = n + 1
+    src_ts = f_ts.result()
+    files = f_files.result()
+    bg.shutdown()
 
     # ---- frame count / pts
     if not (len(src_ts) == n_out == index.n_frames and n_src_extra == 0):
@@ -481,8 +516,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     if expected and max(expected) >= n_out:
         acc.fail("coverage", f"plan references frame {max(expected)} >= output frame count {n_out}")
 
-    # ---- container / metadata / bytescan / audio
-    cf, cwarn, oprobe = hygiene.container_check(out_path, src_probe, plan.audio.mode, (W, H), src)
+    # ---- container / metadata / bytescan / audio (computed by _file_checks in the background)
+    cf, cwarn, oprobe, ef, n_ex, scan, (af, awarn, ainfo) = files
     for m in cf:
         acc.fail("container", m)
     for m in cwarn:
@@ -490,21 +525,10 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     sv_t, ov_t = float(sv.get("start_time") or 0), float((hygiene._video_stream(oprobe) or {}).get("start_time") or 0)
     if abs(sv_t - ov_t) > 0.05:
         acc.fail("container", f"video start moved {sv_t:.3f} -> {ov_t:.3f} s", status="warn")
-    ef, n_ex = hygiene.exiftool_check(out_path)
     for m in ef:
         acc.fail("metadata", m)
-    names = [Path(src).stem]
-    try:
-        from ..common.jobs import load_job
-        jd = load_job(job)
-        names += [jd.source.name, Path(jd.source.name).stem, jd.label] + ([jd.source.volume.split("/")[-1]]
-                                                                         if jd.source.volume else [])
-    except Exception:  # noqa: BLE001
-        pass
-    for m in hygiene.bytescan(out_path, hygiene.source_needles(src_probe, sorted(set(names)))):
+    for m in scan:
         acc.fail("bytescan", m, status="pass" if m.startswith(SOURCE_STRING_HIT) else "fail")  # tag-value matches
-    af, awarn, ainfo = hygiene.audio_check(src, out_path, src_probe, oprobe, plan.audio.mode,
-                                           [(a, b) for a, b in plan.audio.mute])
     for m in af:
         acc.fail("audio", m)
     for m in awarn:
@@ -537,7 +561,8 @@ def verify(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         "warn" if any(c.status == "warn" for c in checks) else "pass")
     report = VerifyReport(status=status, created=now_iso(), render_sha256=out_sha, plan_rev=plan.rev, plan_sha256=psha,
                           checks=checks, residuals=residuals,
-                          validator={**val_info, "frames_redetected": redetected, "frames_inherited": inherited,
+                          validator={**val_info, "backend": yn.backend if yn is not None else None,
+                                     "frames_redetected": redetected, "frames_inherited": inherited,
                                      "psnr_outside_min": round(psnr_min, 1) if psnr_min < 1e8 else None,
                                      "exiftool_lines": n_ex, "residual_policy": "advisory",
                                      "raw_residuals": n_raw, "informational": info[:MAX_INFO],

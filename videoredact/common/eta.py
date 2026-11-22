@@ -21,8 +21,11 @@ from .presets import class_enabled, head_fallback, stage_enabled
 # detect fast 96 ms, balanced 428, thorough 776 per frame incl. the preset's default head pass (extra_cost head_*),
 # i.e. ~3 / 13 / 23 machine-min per video-min (was 172 / 1174 / 2104 ms before the CoreML graph fixes)
 _FACE = {"fast": 0.046, "balanced": 0.135, "thorough": 0.269}
+# verify: measured on the same 1080p clip (937 frames, YuNet on CoreML overlapped with the pixel checks): 39 ms per
+# frame = 0.019 s per Mpx-frame, ~1.2 machine-min per video-min (was 75 ms with YuNet on the CPU); short 720p clips
+# measure ~0.03 (tiles are a larger share per Mpx, fixed costs count more)
 _COMMON = {"ingest": 0.005, "motion": 0.002, "track": 0.0005, "plan": 0.0002, "render": 0.0035,
-           "verify": 0.13, "export": 0.0005}
+           "verify": 0.02, "export": 0.0005}
 
 
 def default_calibration() -> Calibration:

@@ -14,7 +14,7 @@ import numpy as np
 
 from .backends import Detector, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, nms
-from .onnx_edit import fix_input_dims, list_nodes, split
+from ..common.onnx_edit import fix_input_dims, list_nodes, split
 
 SIZE = 640
 log = logging.getLogger("videoredact.detect")

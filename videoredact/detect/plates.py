@@ -13,7 +13,7 @@ import numpy as np
 
 from .backends import Detector, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, merge_dets, nms
-from .onnx_edit import cut_outputs
+from ..common.onnx_edit import cut_outputs
 
 SIZE = 640
 CUT = ["/end2end/Squeeze_output_0", "/end2end/ReduceMax_output_0"]

@@ -17,7 +17,7 @@ def _need(*ids):
 
 def test_onnx_cut_removes_nms():
     _need("plate_yolov9t")
-    from videoredact.detect.onnx_edit import cut_outputs, list_nodes
+    from videoredact.common.onnx_edit import cut_outputs, list_nodes
     from videoredact.detect.plates import CUT
     raw = model_path(MODELS["plate_yolov9t"]["file"]).read_bytes()
     assert any(n["op_type"] == "NonMaxSuppression" for n in list_nodes(raw))
@@ -60,7 +60,7 @@ def test_fix_input_dims_and_split_match_original():
     import onnxruntime as ort
     from videoredact.common.paths import model_path
     from videoredact.common.presets import MODELS
-    from videoredact.detect.onnx_edit import fix_input_dims, list_nodes, split
+    from videoredact.common.onnx_edit import fix_input_dims, list_nodes, split
     cpu = ["CPUExecutionProvider"]
     rng = np.random.default_rng(0)
 

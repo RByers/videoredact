@@ -104,13 +104,20 @@ pyobjc); screens/monitors = manual region only (no cheap detector).
 plus a preset. **Validator** (verify only): YuNet 2023mar multi-scale at 0.2 — a different model family from the
 pipeline (old D13 resolved: independent checker). Advisory only: its uncovered faces are reported, never blocking,
 because the operator decides which faces to redact.
-**Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), YuNet on CPU
-concurrently, VideoToolbox decode where it helps and VT encode for proxy/render. The CoreML EP only takes a graph
+**Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), the verify validator
+(YuNet) too, VideoToolbox decode where it helps and VT encode for proxy/render. The CoreML EP only takes a graph
 whole when its shapes are static: SCRFD's input is fixed to 1x3x640x640 at load (all nodes in one CoreML partition,
 ~21 ms per tile vs ~59 ms with dynamic H/W); RTMO is split after its last Conv into a static backbone on CoreML and
 its dynamic TopK/NMS/keypoint tail on the CPU (~53 ms vs ~220 ms, and no CoreML crash on frames without people);
 plates are cut before NMS. Detections are unchanged (balanced on two clips: every box matched, same scores). Edited models
-are written to `<work>/cache/coreml/models/` so the CoreML compile cache applies. P13 (in WS-DETECT, judged by
+are written to `<work>/cache/coreml/models/` so the CoreML compile cache applies (the edits live in
+`common/onnx_edit.py`, shared by detect and verify). YuNet (verify) gets the same treatment in its own wrapper
+(`verify/redetect.py`, no detect import): stale output shapes dropped, input fixed per call shape (full frame
+1x3xHxW padded to 32, and all tiles of a frame as one batch Bx3x640x640), 106/106 nodes in one CoreML partition
+(1080p frame: full pass ~9 ms, 8 tiles ~30 ms batched vs ~57 ms per frame with cv2 on the CPU); post-processing
+reproduces OpenCV's FaceDetectorYN, each new session is cross-checked once against the CPU EP, and any failure falls
+back to cv2 on the CPU. Re-detections are unchanged (7 renders, 9521 detections: all matched within 0.01 px/score,
+identical reports). P13 (in WS-DETECT, judged by
 thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-frame vs tiles, static-camera tile skip.
 
 ## 8. Tracking and the leak-prevention chain
@@ -187,7 +194,10 @@ count + pts; per-box coverage (solid flat / pixelate cells = source block means 
 outside-box fidelity (luma PSNR ≥ 28 dB); container whitelist, exiftool forbidden keys, zero dates, raw byte scan for
 source tag values, name, GPS, encoder strings; audio per decision; re-detection with YuNet (independent model): any
 hit < 90 % inside a fill → P0. Incremental re-detection on re-renders (frames whose coverage shrank). Works for jobs
-with no detections or motion data. Export gate: current PASS report (render + plan hashes match), no open P0, all P1
+with no detections or motion data. Concurrency: re-detection runs on a worker thread (YuNet on CoreML, §7) while the
+main thread does the pixel checks of the same frame; the whole-file work (ffprobe per-frame timestamps, which decodes
+the source: ~12 s for 937 1080p frames; container, exiftool, byte scan, audio) runs in the background during the
+frame loop and its findings are applied afterwards in the same order. Export gate: current PASS report (render + plan hashes match), no open P0, all P1
 visited, source re-hash = ingest hash; copy via temp name + rename to the stick, no AppleDouble/xattrs; manifest +
 audit entry. The stick receives only `redacted_<jobid>.mp4` (+ sanitised report only if requested).
 
@@ -205,7 +215,7 @@ remaining queued stages' estimates + the running stage's `(total − done)/rate`
 | Motion | ~0.1 min | **[A]** |
 | Detect fast / balanced / thorough | ~3 / ~13 / ~23 min | WS-DETECT 1080p clip **[M]** |
 | Track + plan | < 0.1 min | **[A]** |
-| Render (VT) / verify incl. re-detection | 0.2 / ~8 min | PRV **[M]** / **[A]** |
+| Render (VT) / verify incl. re-detection | 0.2 / ~1.2 min | PRV **[M]** / 1080p clip **[M]** (YuNet on CoreML; ~2.2 on CPU) |
 Ten minutes of 1080p30 fit one night at balanced (~2.2 h) and thorough (~4 h); 4K costs ~4× (thorough 4K does not fit).
 
 ## 16. Web security and host hygiene (T-04, T-08)
