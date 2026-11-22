@@ -6,6 +6,7 @@ import shutil
 import numpy as np
 import pytest
 
+from videoredact.common import presets
 from videoredact.common.jsonio import atomic_write_json, read_json, read_jsonl_gz
 from videoredact.common.paths import JobPaths
 from videoredact.common.plan import materialise
@@ -46,12 +47,12 @@ def test_track_and_plan_on_fixture(fixture_job, tmp_path):
     assert plan["rev"] == 0 and all(o["enabled"] for o in plan["objects"])
     assert plan["source"]["tracks"] and plan["audio"]["mode"] == "keep"
     motion = read_json(job.motion)
-    # L2: every stored face/head detection >= threshold is covered by the materialised plan
-    for det_id in ("scrfd10g", "rtmo_head"):
+    # L2: every stored face/head detection >= its apply threshold is covered by the materialised plan
+    for det_id, thr in (("scrfd10g", st.threshold), ("rtmo_head", presets.HEAD_APPLY_THRESHOLD)):
         for row in read_jsonl_gz(job.detections(det_id)):
             boxes = [b[:4] for b in materialise(plan, row["n"], motion)]
             for d in row["d"]:
-                if d[4] >= 0.3:
+                if d[4] >= thr:
                     assert boxes and ios_matrix([d[:4]], boxes).max() > 0.99, (det_id, row["n"], d)
     # the 0.15 "possible face" at 40-45 is a candidate review item, not an object
     items = read_json(job.review)["items"]

@@ -14,7 +14,7 @@ from ..contracts.models import (AudioPlan, Box, DetectMeta, IndexDoc, Key, PlanD
                                 TrackObject, TracksDoc, VideoRef)
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 from .review import build_review, object_risk
-from .tracker import DEFAULTS, Camera, absorb_heads, shots, track_class
+from .tracker import DEFAULTS, Camera, absorb_heads, drop_flickers, shots, track_class
 
 LOW_SCORE = {"face": 0.5, "head": 0.45, "plate": 0.4, "text": 0.5}
 
@@ -163,8 +163,9 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
         thr = _apply_threshold(cls, by_id[cls], settings)
         o, st = track_class(dets[cls], index.n_frames, fps, cls, thr, cuts, cam, index.width, index.height,
                             next_id=next_id)
+        dropped = len(drop_flickers(o))
         objs += o
-        stats[cls] = {**st, "objects": len(o), "apply_threshold": thr}
+        stats[cls] = {**st, "flickers_dropped": dropped, "objects": len(o), "apply_threshold": thr}
         progress(1 + i / max(1, len(dets)), 4, f"tracked {cls}")
         check_cancel(cancel)
     if "head" in stats:
@@ -190,7 +191,8 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
                                     max_score=o["max_score"], n_det=o["n_det"], flags=o["flags"], risk=o["risk"]))
     progress(3, 4, "candidates")
     store = min((d.store_threshold for d in meta.detectors if "face" in d.classes), default=0.1)
-    cands = _candidates(dets.get("face", {}), store, face_thr, objs, index.n_frames, fps) if "face" in dets else []
+    # every face detection not covered by an object: sub-threshold ones and dropped flickers
+    cands = _candidates(dets.get("face", {}), store, 1.01, objs, index.n_frames, fps) if "face" in dets else []
     params = {**DEFAULTS, "cuts": "motion" if motion is not None else "unknown",
               "shots": len(shots(index.n_frames, cuts)), "face_threshold": face_thr, "candidates": cands,
               "stats": stats}

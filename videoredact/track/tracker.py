@@ -24,7 +24,8 @@ from scipy.optimize import linear_sum_assignment
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 
 DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
-                long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6)
+                long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6,
+                min_dets=3, keep_score={"face": 0.7})
 
 
 @dataclass
@@ -354,6 +355,19 @@ def track_class(frames: dict[int, list], n_frames: int, fps: float, cls: str, ap
             objs.append({"cls": cls, "keys": keys, "flags": flags, "max_score": round(t.max_score(), 4),
                          "n_det": len(t.obs), "shot": shot, "first": min(t.obs), "last": max(t.obs)})
     return objs, st
+
+
+def drop_flickers(objs: list[dict], p: dict | None = None) -> list[dict]:
+    """Remove objects with fewer than min_dets detections whose best score is below keep_score: one- or two-frame
+    blips (texture, hands, crowd clutter) that would otherwise each become a redaction object. keep_score is per
+    class (absent = no exception): RTMO head boxes score high on keypoint clutter, so short heads always go. Runs
+    after fragment linking, so a real face that flickers in and out is already joined into one longer object.
+    Returns the dropped objects (the stage turns dropped faces into unredacted "possible face" candidates)."""
+    p = {**DEFAULTS, **(p or {})}
+    dropped = [o for o in objs if o["n_det"] < p["min_dets"] and o["max_score"] < p["keep_score"].get(o["cls"], 2.0)]
+    ids = {id(o) for o in dropped}
+    objs[:] = [o for o in objs if id(o) not in ids]
+    return dropped
 
 
 # ------------------------------------------------------------------------------------------------ head absorption

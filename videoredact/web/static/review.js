@@ -87,7 +87,7 @@ export async function mount(root, { args }) {
     mkMode("preview", "Preview", "Show the redaction as it will render (P), approximated on a canvas"),
     mkMode("exact", "Exact", "Exact server-rendered frame (E)"),
     h("label", { class: "chk inline", title: "Show the dilated redaction area" }, cbDil, "areas"),
-    h("label", { class: "chk inline", title: "Possible faces below the apply threshold that are not covered (L)" }, cbCand, "possible faces"),
+    h("label", { class: "chk inline", title: "Possible faces (below the apply threshold or too brief) that are not covered (L)" }, cbCand, "possible faces"),
     h("span", { class: "sep" }), bBrush, brushFollow, bSound);
 
   // ------------------------------------------------------------------ frame mapping (CONTRACTS 4)

@@ -60,7 +60,7 @@ class Settings(_M):
     classes: dict[str, ClassToggle] = Field(default_factory=lambda: {
         "face": ClassToggle(enabled=True), "plate": ClassToggle(enabled=False),
         "text": ClassToggle(enabled=False)})
-    threshold: float = Field(0.3, ge=0.05, le=0.95)   # face apply threshold; candidates >= 0.1 are always stored
+    threshold: float = Field(0.5, ge=0.05, le=0.95)   # face apply threshold; candidates >= 0.1 are always stored
     style: Style = "pixelate"
     block_px: int = Field(32, ge=4, le=256)
     margin_scale: float = Field(1.0, ge=0.0, le=4.0)  # global "buffer" multiplier on class margins

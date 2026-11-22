@@ -50,7 +50,7 @@ export async function ensureCandidates() {
   if (c.loaded || c.loading || c.none) return;
   c.loading = true;
   try {
-    const r = await api.detections(S.jid, 0, S.N - 1, 0.1, S.threshold ?? 0.3);
+    const r = await api.detections(S.jid, 0, S.N - 1, 0.1, S.threshold ?? 0.5);
     c.raw = r.frames || {};
     c.loaded = true;
     recomputeCoverage();

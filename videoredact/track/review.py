@@ -105,7 +105,7 @@ def build_review(objects: list[dict], n_frames: int, fps: float, params: dict) -
             weak_cands.setdefault(c["n0"] // one_s, []).append(c)
             continue
         items.append(("P3", "candidate", None, c["n0"], c["n1"], tuple(c["box"]),
-                      f"possible face (score {c['score']:.2f}, below threshold) not redacted", c["score"] * 0.5))
+                      f"possible face (score {c['score']:.2f}, below threshold or too brief) not redacted", c["score"] * 0.5))
     for sec, cs in sorted(weak_cands.items()):
         best = max(cs, key=lambda c: c["score"])
         items.append(("P3", "candidate", None, min(c["n0"] for c in cs), max(c["n1"] for c in cs), tuple(best["box"]),

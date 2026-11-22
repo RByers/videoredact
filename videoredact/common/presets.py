@@ -53,7 +53,8 @@ PRESETS: dict[str, dict] = {
     },
 }
 FACE_STORE_THRESHOLD = 0.1           # candidates kept for the "possible face" layer
-HEAD_PERSON_THRESHOLD = 0.3
+HEAD_PERSON_THRESHOLD = 0.3          # stored
+HEAD_APPLY_THRESHOLD = 0.5           # becomes a redaction object (RTMO person scores are high on distant bodies)
 PLATE_THRESHOLD = 0.25
 VALIDATOR = {"model": "yunet", "threshold": 0.2, "full_every": 1, "tiles_every": 2, "independent": True}
 

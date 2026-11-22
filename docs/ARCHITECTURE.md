@@ -87,7 +87,7 @@ reads `n = round(mediaTime·F)` (PUI **[M]** 0 mismatches).
 **Profile (default, NON-COMMERCIAL):** SCRFD-10G (CoreML EP) multi-scale for faces (PRC **[M]** WIDER subset: 95.0 %
 recall ≥ 10 px at 3.3 % non-face area; with RTMO heads 95.6 % / 7.3 %), RTMO-m pose → keypoint head boxes as the
 faces class's recall fallback (backs of heads, profiles, looking down; ≥ 64 px 97.6 → 99.9 %). Candidates ≥ 0.1 are
-stored for the "possible face" layer; apply threshold 0.3 (settings). Presets (`common.presets.PRESETS`; ms/frame
+stored for the "possible face" layer; apply threshold 0.5 (settings). Presets (`common.presets.PRESETS`; ms/frame
 1080p from PRC per-op **[M]**, mixes **[A]**):
 | Preset | Faces (SCRFD) | Head fallback (RTMO) | ≈ s/frame 1080p | 10 min 1080p30 |
 |---|---|---|---|---|

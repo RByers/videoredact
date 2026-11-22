@@ -9,7 +9,7 @@ from videoredact.common import presets
 from videoredact.contracts.models import Settings
 from videoredact.detect.boxes import ios_matrix, iou_matrix, make_tiles, merge_dets, nms
 from videoredact.track.review import build_review, object_risk
-from videoredact.track.tracker import Camera, compact, shots, track_class
+from videoredact.track.tracker import Camera, compact, drop_flickers, shots, track_class
 
 W, H, FPS = 640, 360, 30.0
 
@@ -150,3 +150,12 @@ def test_apply_threshold_respected(thr):
     frames = {n: [(moving_face(n), 0.5)] for n in range(0, 20)}
     objs, _ = track_class(frames, 20, FPS, "face", thr, None, Camera(), W, H)
     assert (len(objs) == 1) == (thr <= 0.5)
+
+
+def test_drop_flickers_removes_short_weak_objects():
+    def o(cls, n_det, score):
+        return {"cls": cls, "n_det": n_det, "max_score": score}
+    objs = [o("face", 1, 0.55), o("face", 2, 0.75), o("face", 3, 0.5), o("head", 2, 0.95), o("head", 3, 0.6)]
+    dropped = drop_flickers(objs)
+    assert [(x["cls"], x["n_det"]) for x in dropped] == [("face", 1), ("head", 2)]   # heads get no score exception
+    assert [(x["cls"], x["n_det"]) for x in objs] == [("face", 2), ("face", 3), ("head", 3)]

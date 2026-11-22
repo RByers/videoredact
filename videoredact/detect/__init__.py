@@ -41,7 +41,7 @@ def enabled_detectors(settings: Settings) -> list[str]:
 
 THRESHOLDS = {  # det id -> (store, apply); face apply comes from settings.threshold
     "scrfd10g": (presets.FACE_STORE_THRESHOLD, None),
-    "rtmo_head": (presets.HEAD_PERSON_THRESHOLD, presets.HEAD_PERSON_THRESHOLD),
+    "rtmo_head": (presets.HEAD_PERSON_THRESHOLD, presets.HEAD_APPLY_THRESHOLD),
     "plate_yolov9t": (presets.PLATE_THRESHOLD, presets.PLATE_THRESHOLD),
     "vision_text": (0.3, 0.3),
 }
