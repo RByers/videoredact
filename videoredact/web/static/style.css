@@ -112,7 +112,7 @@ input[type=text]:focus, input[type=number]:focus { border-color: var(--acc); }
 .modebadge { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); font-size: 11px; font-weight: 700; background: #000a; color: var(--warn); padding: 1px 10px; border-radius: 9px; pointer-events: none; }
 .modebadge:empty { display: none; }
 .box { position: absolute; border: 2px solid var(--c, #fff); cursor: move; touch-action: none; }
-.box .lab { position: absolute; left: -2px; top: -17px; font-size: 10.5px; line-height: 15px; background: var(--c, #fff); color: #111; padding: 0 4px; white-space: nowrap; pointer-events: none; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.box .lab { position: absolute; left: -2px; top: -17px; font-size: 10.5px; line-height: 15px; background: var(--c, #fff); color: #111; padding: 0 4px; white-space: nowrap; cursor: pointer; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .box.k-interp, .box.k-hold, .box.k-scene, .box.k-pad, .box.k-prop { border-style: dashed; } .box.k-key { border-width: 2.5px; }
 .box.off { border-color: #fff; border-style: dashed; --c: #ff5d5d; background: repeating-linear-gradient(45deg, #ff5d5d22 0 6px, transparent 6px 12px); }
 .box.sel { box-shadow: 0 0 0 2px #fff, 0 0 10px 2px var(--c); z-index: 3; } .box.pri { z-index: 4; }

@@ -140,6 +140,14 @@ export async function mount(root, { args }) {
     const dil = h("div", { class: "dil" });
     box.addEventListener("pointerdown", ev => { if (ev.button === 0) boxDown(ev, o.id); });
     box.addEventListener("contextmenu", ev => boxMenu(ev, o.id));
+    // clicking the label selects the object and reveals it in the objects panel (no drag, no redact toggle)
+    box.firstChild.addEventListener("pointerdown", ev => {
+      if (ev.button !== 0 || S.tool === "brush" || S.rendered) return;
+      ev.stopPropagation(); ev.preventDefault();
+      video.pause();
+      if (ev.shiftKey || ev.metaKey || ev.ctrlKey) E.select(o.id, { toggle: true }); else E.select(o.id);
+      if (S.sel.has(o.id)) S.revealObject?.(o.id);
+    });
     overlay.append(dil, box);
     e = { box, dil, lab: box.firstChild, vis: false }; els.set(o.id, e); return e;
   }

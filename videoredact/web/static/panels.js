@@ -25,6 +25,8 @@ export function buildSide(root) {
     for (const [k, p] of Object.entries(panes)) { p.el.classList.toggle("hidden", k !== id); tabs[k].classList.toggle("on", k === id); if (k === id) p.render(); }
   }
   S.showTab = show;
+  // bring an object into view in the side panel (the Edit tab already shows the selection)
+  S.revealObject = id => { if (cur !== "edit") { if (cur !== "objects") show("objects"); panes.objects.reveal(id); } };
   const refreshBadges = () => {
     const open = S.items.filter(i => !i.resolution).length, p0 = S.items.filter(i => !i.resolution && i.prio === "P0").length;
     tabs.items.textContent = `Review (${open})`; tabs.items.classList.toggle("alert", p0 > 0);
@@ -187,7 +189,6 @@ function objectsPane() {
       h("button", { class: "selbulk", disabled: !selN, onclick: () => E.setEnabled([...S.sel], true) }, `Selected (${selN}): redact`), h("button", { class: "selbulk", disabled: !selN, onclick: () => E.setEnabled([...S.sel], false) }, `Selected (${selN}): don't`),
       h("button", { class: "tog" + (sheet ? " on" : ""), title: "Thumbnail sheet: click to multi-select, then bulk-set", onclick: () => { sheet = !sheet; render(); } }, "Sheet"));
     clear(list);
-    const isLow = o => o.enabled && riskOf(o) >= 400;
     const low = objs.filter(isLow), rest = objs.filter(o => !isLow(o));
     const CLS = ["face", "head", "plate", "text", "region"];
     const byCls = arr => CLS.map(c => [c, arr.filter(o => o.cls === c)]).filter(([, a]) => a.length);
@@ -206,6 +207,14 @@ function objectsPane() {
     for (const [c, arr] of byCls(rest)) list.append(group("c:" + c, c, arr));
     if (low.length) list.append(group("low", "Low-risk / already redacted", low, byCls(low).map(([c, a]) => `${c} ${a.length}`).join(", ")));
     if (!objs.length) list.append(h("p", { class: "dim" }, "No objects match."));
+  }
+  const isLow = o => o.enabled && riskOf(o) >= 400;
+  function reveal(id) {
+    const o = objById(id); if (!o) return;
+    const key = isLow(o) ? "low" : "c:" + o.cls;
+    if (collapsed[key]) { collapsed[key] = false; render(); }
+    const row = [...list.querySelectorAll("[data-id]")].find(r => r.dataset.id === id);
+    if (row) row.scrollIntoView({ block: "nearest" });
   }
   function confirmBulk(objs) {
     if (objs.length > 5 && !confirm(`Switch redaction OFF for ${objs.length} objects? (undoable with Z)`)) return;
@@ -244,7 +253,7 @@ function objectsPane() {
     c.addEventListener("dblclick", () => { E.select(o.id); S.seekFrame(spanOf(o)[0]); });
     return c;
   }
-  return { el, render };
+  return { el, render, reveal };
 }
 
 // Two-click delete: the first click arms the button ("Confirm?"), a second click within 4 s deletes.
