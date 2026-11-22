@@ -14,7 +14,7 @@ export function resetState(jid) {
   Object.assign(S, {
     jid, job: null, index: null, plan: null, ctx: null, hasMotion: false, motion: null, items: [], F: 30, N: 1, W: 1, H: 1,
     frame: 0, sel: new Set(), primary: null, mode: "outline", tool: null, layers: { cand: false, dilated: true },
-    cand: { loaded: false, loading: false, frames: new Map(), uncovered: [], none: false }, sort: "risk", filter: { cls: "all", text: "", state: "all" },
+    cand: { loaded: false, loading: false, frames: new Map(), uncovered: [], none: false }, sort: "risk", filter: { cls: "all", text: "", state: "all", smin: 0, smax: 1 },
     drag: null, rev: 0, canUndo: true, canRedo: true, busy: 0, rendered: false, objIndex: new Map(), spans: [],
     verify: null, verifyCurrent: false, pendingFlash: null,
   });
@@ -53,10 +53,25 @@ export function sortedObjects() {
   else a.sort((x, y) => riskOf(x) - riskOf(y) || start(x) - start(y));
   return a;
 }
+// Best detector score of an object (max over its "det" keys); null for manual / follow regions, which have none.
+export function scoreOf(o) {
+  if (o.origin !== "detector") return null;
+  let m = null;
+  for (const k of o.keys) if (k[5] === "det" && (m == null || k[6] > m)) m = k[6];
+  return m;
+}
+export const scoreFilterOn = f => f.smin > 0 || f.smax < 1;
+// Score range filter. While it is narrowed, objects without a detector score (manual regions) are hidden too,
+// so "All shown: don't redact" on a score band only ever touches detections.
+export function passesScore(o, f) {
+  if (!scoreFilterOn(f)) return true;
+  const s = scoreOf(o);
+  return s != null && s >= f.smin && s <= f.smax;
+}
 export function visibleObjects() {
   const f = S.filter, t = f.text.trim().toLowerCase();
   return sortedObjects().filter(o => (f.cls === "all" || o.cls === f.cls) &&
-    (f.state === "all" || (f.state === "on" ? o.enabled : !o.enabled)) &&
+    (f.state === "all" || (f.state === "on" ? o.enabled : !o.enabled)) && passesScore(o, f) &&
     (!t || (o.id + " " + (o.label || "") + " " + o.cls).toLowerCase().includes(t)));
 }
 
