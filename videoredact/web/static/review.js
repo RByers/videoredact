@@ -6,6 +6,7 @@ import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, c
 import { motionContext, cellGrid, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
 import { buildTimeline } from "./timeline.js";
+import { clampZoom, stepZoom, wheelFactor, anchorScroll, revealScroll } from "./zoom.js";
 import { openTriage } from "./triage.js";
 import { buildSide, gotoItem, stepItem, acceptItem, ensureCandidates, jumpCandidate, loadVerify, redactItemBox } from "./panels.js";
 
@@ -41,7 +42,8 @@ export async function mount(root, { args }) {
   const exact = h("img", { class: "exact", alt: "" });
   const overlay = h("div", { class: "overlay" });
   const wrap = h("div", { class: "wrap" }, video, pv, exact, overlay);
-  const stage = h("div", { class: "stage" }, wrap, h("div", { class: "modebadge", id: "modebadge" }));
+  const vport = h("div", { class: "vport" }, wrap);  // scrolls when zoomed in
+  const stage = h("div", { class: "stage" }, vport, h("div", { class: "modebadge", id: "modebadge" }));
   const tpl = h("div", { class: "timeline" });
   const side = h("aside", { class: "rside" });
   const top = h("div", { class: "rtop" });
@@ -71,12 +73,16 @@ export async function mount(root, { args }) {
     h("option", { value: "none" }, "static / keyframes"), S.hasMotion ? h("option", { value: "scene" }, "follow scene") : null, h("option", { value: "object" }, "follow object (track)"));
   const cbDil = h("input", { type: "checkbox", checked: true, onchange: e => { S.layers.dilated = e.target.checked; emit("view"); } });
   const cbCand = h("input", { type: "checkbox", disabled: false, onchange: async e => { S.layers.cand = e.target.checked; if (S.layers.cand) { await ensureCandidates(); } emit("view"); } });
+  const bZOut = h("button", { title: "Zoom out (-)", onclick: () => setZoom(stepZoom(Z, -1)) }, "−");
+  const bZFit = h("button", { class: "zlbl", title: "Zoom to fit (0). Ctrl/⌘+scroll or pinch zooms at the pointer; drag empty video to pan", onclick: () => setZoom(1) }, "100%");
+  const bZIn = h("button", { title: "Zoom in (+)", onclick: () => setZoom(stepZoom(Z, 1)) }, "+");
   const bSound = h("button", { class: "tog", title: "Proxy audio is unredacted: muted by default", onclick: () => { video.muted = !video.muted; bSound.classList.toggle("on", !video.muted); } }, "Sound");
   transport.append(
     h("button", { onclick: () => seekFrame(0), title: "Home" }, "|<"), h("button", { onclick: () => seekFrame(S.frame - 10), title: "Shift+Left" }, "-10"),
     h("button", { onclick: () => seekFrame(S.frame - 1), title: "Left" }, "-1"), bPlay, h("button", { onclick: () => seekFrame(S.frame + 1), title: "Right" }, "+1"),
     h("button", { onclick: () => seekFrame(S.frame + 10), title: "Shift+Right" }, "+10"), h("button", { onclick: () => seekFrame(S.N - 1), title: "End" }, ">|"),
     frameIn, h("span", { class: "dim" }, "/ " + (S.N - 1)), tcEl, speed,
+    h("span", { class: "zoomctl" }, bZOut, bZFit, bZIn),
     h("span", { class: "sep" }),
     mkMode("preview", "Preview", "Show the redaction as it will render (P), approximated on a canvas"),
     mkMode("exact", "Exact", "Exact server-rendered frame (E)"),
@@ -118,19 +124,65 @@ export async function mount(root, { args }) {
   S.video = video;
   S.setMode = setMode;
   S.setCandLayer = async on_ => { cbCand.checked = on_; S.layers.cand = on_; if (on_) await ensureCandidates(); emit("view"); };
-  S.flash = (n, box) => { S.pendingFlash = { n, box, t: performance.now() }; seekFrame(n); setTimeout(() => { S.pendingFlash = null; renderOverlay(); }, 2500); };
+  S.flash = (n, box) => { S.pendingFlash = { n, box, t: performance.now() }; seekFrame(n); reveal(box); setTimeout(() => { S.pendingFlash = null; renderOverlay(); }, 2500); };
 
   // ------------------------------------------------------------------ layout
+  // The wrap is sized to fit the stage times the zoom Z and scrolls inside vport, so scale() (CSS px per video px) and
+  // every overlay / pointer calculation already includes the zoom; only the preview canvas tracks the visible part.
   const scale = () => wrap.clientWidth / S.W;
+  let Z = 1;
   function layout() {
     const r = S.W / S.H;
     let w = stage.clientWidth, hh = w / r;
     if (hh > stage.clientHeight) { hh = stage.clientHeight; w = hh * r; }
-    wrap.style.width = Math.floor(w) + "px"; wrap.style.height = Math.floor(hh) + "px";
-    pv.width = Math.floor(w * dpr()); pv.height = Math.floor(hh * dpr());
+    wrap.style.width = Math.floor(w * Z) + "px"; wrap.style.height = Math.floor(hh * Z) + "px";
     renderOverlay(); drawPreview();
   }
   const ro = new ResizeObserver(layout); ro.observe(stage);
+
+  // ------------------------------------------------------------------ zoom + pan
+  function setZoom(z, cx, cy) { // (cx, cy): client point kept fixed; default the viewport centre
+    z = clampZoom(z);
+    if (Math.abs(z - Z) < 1e-3) return;
+    const sr = vport.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    if (cx == null) { cx = sr.left + sr.width / 2; cy = sr.top + sr.height / 2; }
+    const fx = clamp((cx - wr.left) / wr.width, 0, 1), fy = clamp((cy - wr.top) / wr.height, 0, 1);
+    Z = z;
+    vport.classList.toggle("zoomed", Z > 1);
+    layout();
+    vport.scrollLeft = anchorScroll(wrap.offsetLeft + fx * wrap.offsetWidth, cx - sr.left, vport.scrollWidth, vport.clientWidth);
+    vport.scrollTop = anchorScroll(wrap.offsetTop + fy * wrap.offsetHeight, cy - sr.top, vport.scrollHeight, vport.clientHeight);
+    bZFit.textContent = Math.round(Z * 100) + "%"; bZFit.classList.toggle("on", Z > 1);
+    bZOut.disabled = Z <= 1; bZIn.disabled = Z >= 8;
+    drawPreview(); emit("zoom", Z);
+  }
+  function reveal(box) { // scroll a video-px box into view when zoomed in
+    if (Z <= 1 || !box) return;
+    const s = scale(), ox = wrap.offsetLeft, oy = wrap.offsetTop;
+    vport.scrollLeft = revealScroll(vport.scrollLeft, ox + box[0] * s, ox + box[2] * s, vport.clientWidth, vport.scrollWidth);
+    vport.scrollTop = revealScroll(vport.scrollTop, oy + box[1] * s, oy + box[3] * s, vport.clientHeight, vport.scrollHeight);
+  }
+  S.setZoom = setZoom; S.reveal = reveal; S.zoom = () => Z;
+  bZOut.disabled = true;
+  vport.addEventListener("wheel", ev => { // Ctrl/Cmd+wheel, and trackpad pinch (Chrome/Firefox send it as ctrl+wheel)
+    if (!(ev.ctrlKey || ev.metaKey)) return;
+    ev.preventDefault();
+    setZoom(Z * wheelFactor(ev.deltaMode === 1 ? ev.deltaY * 16 : ev.deltaY), ev.clientX, ev.clientY);
+  }, { passive: false });
+  let gz = 1; // Safari pinch
+  vport.addEventListener("gesturestart", ev => { ev.preventDefault(); gz = Z; });
+  vport.addEventListener("gesturechange", ev => { ev.preventDefault(); setZoom(gz * ev.scale, ev.clientX, ev.clientY); });
+  vport.addEventListener("pointerdown", ev => { // drag empty video (or middle-drag anywhere) to pan; boxes / tools claim theirs first
+    if (ev.defaultPrevented || Z <= 1 || !(ev.button === 0 || ev.button === 1)) return;
+    ev.preventDefault();
+    const st = { x: ev.clientX, y: ev.clientY, l: vport.scrollLeft, t: vport.scrollTop };
+    vport.classList.add("panning");
+    const mv = e => { vport.scrollLeft = st.l - (e.clientX - st.x); vport.scrollTop = st.t - (e.clientY - st.y); };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); vport.classList.remove("panning"); };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+  });
+  let scrollRaf = 0;
+  vport.addEventListener("scroll", () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; drawPreview(); }); });
 
   // ------------------------------------------------------------------ overlay
   const els = new Map();
@@ -208,10 +260,21 @@ export async function mount(root, { args }) {
   const pctx = pv.getContext("2d");
   const tmp = document.createElement("canvas"), tctx = tmp.getContext("2d", { willReadFrequently: false });
   function drawPreview() {
+    const on_ = S.mode === "preview" && !S.rendered;
+    pv.style.display = on_ ? "block" : "none";
+    if (!on_) return;
+    // the canvas covers only the visible part of the (possibly zoomed) wrap, at device resolution
+    const sx = vport.scrollLeft - wrap.offsetLeft, sy = vport.scrollTop - wrap.offsetTop;
+    const x0 = Math.max(0, sx), y0 = Math.max(0, sy);
+    const x1 = Math.min(wrap.clientWidth, sx + vport.clientWidth), y1 = Math.min(wrap.clientHeight, sy + vport.clientHeight);
+    const d = dpr(), cw = Math.max(1, Math.round((x1 - x0) * d)), ch = Math.max(1, Math.round((y1 - y0) * d));
+    if (pv.width !== cw || pv.height !== ch) { pv.width = cw; pv.height = ch; }
+    Object.assign(pv.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    pctx.setTransform(1, 0, 0, 1, 0, 0);
     pctx.clearRect(0, 0, pv.width, pv.height);
-    pv.style.display = S.mode === "preview" && !S.rendered ? "block" : "none";
-    if (S.mode !== "preview" || S.rendered || !video.videoWidth) return;
-    const k = scale() * dpr(), kx = video.videoWidth / S.W, ky = video.videoHeight / S.H;
+    if (!video.videoWidth) return;
+    pctx.setTransform(d, 0, 0, d, -x0 * d, -y0 * d);
+    const k = scale(), kx = video.videoWidth / S.W, ky = video.videoHeight / S.H;
     const block = S.plan.render.block_px || 32;
     const pix = [], solid = [];
     for (let i = 0; i < S.plan.objects.length; i++) {
@@ -356,6 +419,7 @@ export async function mount(root, { args }) {
       ["I", "add keyframe at this frame (current box)"], ["X / right-click", "delete keyframe at this frame (or right-click a keyframe on the timeline / a box)"], ["[ / ]", "span start / end = this frame"],
       [", / .", "previous / next keyframe or span end"], ["Tab / Shift+Tab", "next / previous object"], ["P", "preview (approx) on / off"], ["E", "exact preview on / off"],
       ["L", "possible-face layer"], ["M / Shift+M", "next / previous uncovered possible face"], ["Z / Shift+Z", "undo / redo"], ["G", "triage sheet (grid of open review items / residuals)"], ["Backspace", "delete selected manual region"],
+      ["+ / - / 0", "zoom in / out / fit (or Ctrl/⌘+scroll, pinch; drag empty video to pan)"],
       ["Esc", "cancel tool / clear selection"], ["?", "this help"]].map(([k, d]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, d)))),
     h("button", { onclick: () => helpToggle() }, "Close")));
   root.append(help);
@@ -386,13 +450,16 @@ export async function mount(root, { args }) {
     else if (k === "x" || k === "X") { if (o && keyAt(o, S.frame)) E.delKey(o.id, S.frame); }
     else if ((k === "[" || k === "]") && o) { const [s0, s1] = spanOf(o); k === "[" ? E.setSpan(o.id, S.frame, Math.max(s1, S.frame)) : E.setSpan(o.id, Math.min(s0, S.frame), S.frame); }
     else if (k === "," || k === ".") { if (o) { const n = nextKey(o, S.frame, k === "." ? 1 : -1); if (n !== undefined) seekFrame(n); } }
-    else if (k === "Tab") { const objs = S.plan.objects; if (objs.length) { const i = objs.findIndex(x => x.id === S.primary); const nx = objs[(i + (e.shiftKey ? objs.length - 1 : 1)) % objs.length]; E.select(nx.id); const sp = spanOf(nx); if (S.frame < sp[0] || S.frame > sp[1]) seekFrame(sp[0]); } }
+    else if (k === "Tab") { const objs = S.plan.objects; if (objs.length) { const i = objs.findIndex(x => x.id === S.primary); const nx = objs[(i + (e.shiftKey ? objs.length - 1 : 1)) % objs.length]; E.select(nx.id); const sp = spanOf(nx); if (S.frame < sp[0] || S.frame > sp[1]) seekFrame(sp[0]); const r = curRaw(nx, S.frame); if (r) reveal(r); } }
     else if (k === "p" || k === "P") setMode(S.mode === "preview" ? "outline" : "preview");
     else if (k === "e" || k === "E") setMode(S.mode === "exact" ? "outline" : "exact");
     else if (k === "l" || k === "L") S.setCandLayer(!S.layers.cand);
     else if (k === "g" || k === "G") openTriage();
     else if (k === "m" || k === "M") jumpCandidate(e.shiftKey ? -1 : 1);
     else if (k === "Backspace" || k === "Delete") { const ms = selected().filter(x => x.origin !== "detector"); if (ms.length) ms.forEach(x => E.deleteObject(x.id)); else toast("Only manual regions can be deleted; press D to switch a detected object off", "info"); }
+    else if (k === "+" || k === "=") setZoom(stepZoom(Z, 1));
+    else if (k === "-" || k === "_") setZoom(stepZoom(Z, -1));
+    else if (k === "0") setZoom(1);
     else if (k === "?") helpToggle();
     else hnd = false;
     if (hnd) e.preventDefault();
