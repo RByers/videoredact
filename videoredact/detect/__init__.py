@@ -7,6 +7,8 @@ import os
 import queue
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -14,7 +16,7 @@ from ..common import presets
 from ..common.jsonio import atomic_write_json, read_json, read_model, sha256_json, write_jsonl_gz
 from ..common.log import stage_logger
 from ..common.paths import JobPaths
-from ..common.progress import (CancelToken, IntegrityError, ProgressFn, StageResult, check_cancel,
+from ..common.progress import (CancelToken, Cancelled, IntegrityError, ProgressFn, StageResult, check_cancel,
                                null_progress)
 from ..common.video import iter_frames, to_display_bgr
 from ..contracts.models import DetectMeta, DetectorMeta, IndexDoc, Settings
@@ -24,6 +26,7 @@ from .tiles import TileCache, thumbnail
 
 CHUNK_FRAMES = 30          # checkpoint granularity
 CHECKPOINT = "checkpoint.json"
+AHEAD = 4                  # frames a detector may run ahead of the slowest one (each pending frame holds its image)
 
 
 def enabled_detectors(settings: Settings) -> list[str]:
@@ -121,6 +124,15 @@ class _Writer:
         self.ck.unlink(missing_ok=True)
 
 
+def _run_det(det, cache: TileCache, n: int, thumb: np.ndarray, force: bool, img: np.ndarray, views: tuple,
+             subsets: dict) -> tuple[list, float]:
+    """Worker thread body: one detector on frame n -> (rounded detections, seconds)."""
+    t0 = time.perf_counter()
+    cache.new_frame(n, thumb, force=force)
+    out = _round(det.detect(img, views, cache=cache, subsets=subsets))
+    return out, time.perf_counter() - t0
+
+
 def _round(dets: list) -> list:
     return [[round(float(d[0]), 1), round(float(d[1]), 1), round(float(d[2]), 1), round(float(d[3]), 1),
              round(float(d[4]), 4), d[5]] for d in dets]
@@ -164,7 +176,8 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         raise
     rects = {(d, v): dets[d].tile_rects(index.width, index.height, 2 if v == "up2" else 1)
              for d in det_ids for v in ("tiles", "up2")}
-    cache = TileCache(enabled=bool(cfg.get("skip_static", False)))
+    skip_static = bool(cfg.get("skip_static", False))
+    caches = {d: TileCache(enabled=skip_static) for d in det_ids}   # keys are per detector: same as one cache
     det_time = {d: 0.0 for d in det_ids}
     frames_run = {d: int(w.stats.get("frames_run", {}).get(d, 0)) for d in det_ids}
     det_time.update({d: float(w.stats.get("det_time", {}).get(d, 0.0)) for d in det_ids})
@@ -172,10 +185,31 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     stop = threading.Event()
     th = threading.Thread(target=_prefetch, args=(job.source(), index, start, q, stop), daemon=True)
     th.start()
+    # One worker thread per detector (ORT releases the GIL): the detectors of a frame run concurrently, and each
+    # may run up to AHEAD frames ahead of the slowest. Every detector still sees its frames in order (its own
+    # TileCache), and results are written/checkpointed strictly in frame order, so the output is unchanged.
+    workers = {d: ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"detect-{d}") for d in det_ids}
+    pending: deque = deque()              # (n, {det_id: future}) in frame order
     n_seen = 0
     prev_thumb = None
     t_prog = 0.0
     n_full_set = 0
+
+    def finish(n: int, futs: dict) -> None:
+        nonlocal t_prog
+        for d, f in futs.items():
+            out, dt = f.result()
+            det_time[d] += dt
+            frames_run[d] += 1
+            w.write(d, n, out)
+        if (n + 1) % CHUNK_FRAMES == 0:
+            w.stats = {"frames_run": frames_run, "det_time": det_time}
+            w.checkpoint(n + 1)
+        now = time.monotonic()
+        if now - t_prog > 0.5:
+            progress(n + 1, N, f"detect {n + 1}/{N}")
+            t_prog = now
+
     try:
         while True:
             n, img = q.get()
@@ -186,7 +220,12 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
             n_seen = n + 1
             if img is None:
                 continue
-            check_cancel(cancel)
+            try:
+                check_cancel(cancel)
+            except Cancelled:      # finish the frames already submitted: same part files/checkpoint as before
+                while pending:
+                    finish(*pending.popleft())
+                raise
             th_img = thumbnail(img)
             fs = "cut" if n == start else full_set.get(n, False)
             if motion is None and prev_thumb is not None and th_img.shape == prev_thumb.shape:
@@ -194,23 +233,21 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                     fs = "cut"
             prev_thumb = th_img
             n_full_set += bool(fs)
-            cache.new_frame(n, th_img, force=bool(fs))
-            for d, (views, subsets) in frame_jobs(n, cfg, det_ids, rects, fs).items():
-                t0 = time.perf_counter()
-                out = dets[d].detect(img, views, cache=cache, subsets=subsets)
-                det_time[d] += time.perf_counter() - t0
-                frames_run[d] += 1
-                w.write(d, n, _round(out))
-            if (n + 1) % CHUNK_FRAMES == 0:
-                w.stats = {"frames_run": frames_run, "det_time": det_time}
-                w.checkpoint(n + 1)
-            now = time.monotonic()
-            if now - t_prog > 0.5:
-                progress(n + 1, N, f"detect {n + 1}/{N}")
-                t_prog = now
+            futs = {d: workers[d].submit(_run_det, dets[d], caches[d], n, th_img, bool(fs), img, views, subsets)
+                    for d, (views, subsets) in frame_jobs(n, cfg, det_ids, rects, fs).items()}
+            pending.append((n, futs))
+            while pending and (len(pending) > AHEAD or all(f.done() for f in pending[0][1].values())):
+                finish(*pending.popleft())
+        while pending:
+            finish(*pending.popleft())
     except BaseException:
         stop.set()
         try:                       # leave a resumable checkpoint at the last chunk boundary
+            for _, futs in pending:
+                for f in futs.values():
+                    f.cancel()
+            for ex in workers.values():
+                ex.shutdown(wait=True)
             w.close()
         finally:
             for d in dets.values():
@@ -218,6 +255,8 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         raise
     finally:
         stop.set()
+        for ex in workers.values():
+            ex.shutdown(wait=True)
     th.join(timeout=5)
     for d in dets.values():
         d.close()
@@ -238,12 +277,13 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
                                   ms_per_frame=round(1000 * det_time[d] / max(1, frames_run[d]), 1)))
     processed = N - start
     stats = {"elapsed_s": round(el, 1), "ms_per_frame": round(1000 * el / max(1, processed), 1),
-             "resumed_at": start, "full_set_frames": n_full_set, "tile_cache_hits": cache.hits,
-             "tile_cache_misses": cache.misses, "lanes": lanes, "preset_cfg": cfg}
+             "resumed_at": start, "full_set_frames": n_full_set,
+             "tile_cache_hits": sum(c.hits for c in caches.values()),
+             "tile_cache_misses": sum(c.misses for c in caches.values()), "lanes": lanes, "preset_cfg": cfg}
     atomic_write_json(job.detect_meta, DetectMeta(preset=settings.preset, n_frames=N, detectors=metas,
                                                   elapsed_s=round(el, 1), stats=stats))
     log.info("detect done: %.1f s (%.0f ms/frame), full-set frames %d, tile cache %d hits / %d misses", el,
-             stats["ms_per_frame"], n_full_set, cache.hits, cache.misses)
+             stats["ms_per_frame"], n_full_set, stats["tile_cache_hits"], stats["tile_cache_misses"])
     progress(N, N, "detect done")
     return StageResult(outputs=["detect/meta.json"] + [f"detect/{d}.jsonl.gz" for d in det_ids],
                        stats={k: v for k, v in stats.items() if k != "preset_cfg"})

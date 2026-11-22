@@ -15,8 +15,8 @@ P1080 = FileProbe(path="/Volumes/X/a.mp4", ok=True, size=600_000_000, duration_s
 def test_estimate_orders_presets_and_extras():
     t = {p: eta.estimate_cost([P1080], Settings(preset=p)).total_s for p in ("fast", "balanced", "thorough")}
     assert t["fast"] < t["balanced"] < t["thorough"]
-    assert 1.5 * 3600 < t["balanced"] < 3 * 3600        # 10 min 1080p30 balanced: ~13 machine-min per video-min (measured)
-    assert 3 * 3600 < t["thorough"] < 8 * 3600          # thorough: ~23 machine-min per video-min, fits one night
+    assert 1.5 * 3600 < t["balanced"] < 3 * 3600        # 10 min 1080p30 balanced: ~10 machine-min per video-min (measured)
+    assert 3 * 3600 < t["thorough"] < 8 * 3600          # thorough: ~21 machine-min per video-min, fits one night
     s = Settings()
     s.classes["plate"] = ClassToggle(enabled=True)
     assert eta.estimate_cost([P1080], s).total_s > t["balanced"]

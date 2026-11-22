@@ -119,6 +119,16 @@ reproduces OpenCV's FaceDetectorYN, each new session is cross-checked once again
 back to cv2 on the CPU. Re-detections are unchanged (7 renders, 9521 detections: all matched within 0.01 px/score,
 identical reports). P13 (in WS-DETECT, judged by
 thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-frame vs tiles, static-camera tile skip.
+**Detect loop:** a decode thread (PyAV, software decode) feeds frames; each detector has its own worker thread and
+TileCache, so SCRFD and RTMO of a frame run concurrently and either may run up to 4 frames ahead of the other.
+Results are written and checkpointed strictly in frame order (a cancel first finishes the frames already
+submitted), so outputs, resume and cancel are unchanged (byte-identical detections). 1080p ms/frame: balanced
+379 → 333, thorough 759 → 703, 720p balanced 233 → 198, fast unchanged (one detector). The gain is bounded by the
+GPU: SCRFD (2 lanes) and the RTMO backbone are ~90 % GPU time, so overlap only hides the CPU parts (pre/post-
+processing, RTMO's tail); CPU+ANE compute units are 2-6x slower for both models. Decode is not on the critical
+path (the loop waits < 1 ms/frame for frames; software decode + BGR conversion ~4 ms/frame at 1080p, ~50 at 4K VP9,
+in its own thread). VideoToolbox decode via PyAV `hwaccel` works here (H.264, VP9 incl. 10-bit 4K; same frame set,
+identical BGR on sampled frames) but is not used by detect because it buys nothing there.
 
 ## 8. Tracking and the leak-prevention chain
 Tracker = PDT Q3 ByteTrack-style port **[M]**: split 0.6/0.3, Hungarian IoU on 1.6× CV predictions, low-score second
@@ -213,10 +223,10 @@ remaining queued stages' estimates + the running stage's `(total − done)/rate`
 |---|---|---|
 | Ingest (copy 80 MB/s, index, proxy) | ~0.3 min | PUI/PRV **[M]** per op |
 | Motion | ~0.1 min | **[A]** |
-| Detect fast / balanced / thorough | ~3 / ~13 / ~23 min | WS-DETECT 1080p clip **[M]** |
+| Detect fast / balanced / thorough | ~3 / ~10 / ~21 min | WS-DETECT 1080p clip **[M]** (detectors concurrent) |
 | Track + plan | < 0.1 min | **[A]** |
 | Render (VT) / verify incl. re-detection | 0.2 / ~1.2 min | PRV **[M]** / 1080p clip **[M]** (YuNet on CoreML; ~2.2 on CPU) |
-Ten minutes of 1080p30 fit one night at balanced (~2.2 h) and thorough (~4 h); 4K costs ~4× (thorough 4K does not fit).
+Ten minutes of 1080p30 fit one night at balanced (~1.7 h) and thorough (~3.5 h); 4K costs ~4× (thorough 4K does not fit).
 
 ## 16. Web security and host hygiene (T-04, T-08)
 127.0.0.1 only, random port, per-launch token cookie, Host/Origin checks, CSP `default-src 'self'`, no CORS, no

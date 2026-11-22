@@ -34,7 +34,7 @@ PRESETS: dict[str, dict] = {
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "balanced": {
-        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.43 s per 1080p frame (~13 machine-min per video-min) [M].",
+        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.33 s per 1080p frame (~10 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 2, "up2_every": 6},            # 56 + 497/2 + 2x tiles staggered /6 (P13)
         "head": {"default_on": True, "full_every": 2, "tiles_every": 6},        # 132/2 + 1170/6
         "plate": {"full_every": 1, "tiles_every": 3},
@@ -43,7 +43,7 @@ PRESETS: dict[str, dict] = {
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "thorough": {
-        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~0.78 s per 1080p frame (~23 machine-min per video-min) [M].",
+        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~0.70 s per 1080p frame (~21 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 1, "up2_every": 2},            # 56 + 497 + ~2000/2 (P13)
         "head": {"default_on": True, "full_every": 1, "tiles_every": 3},        # 132 + 1170/3
         "plate": {"full_every": 1, "tiles_every": 1},
