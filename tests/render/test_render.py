@@ -215,8 +215,8 @@ def test_forget_preview_releases_the_source(builder):
     import shutil
     job = builder.clone(builder.build("base", render=False))
     preview_frame(job, 3)
-    assert str(job.root) in R._PREVIEW
+    assert (str(job.root), "view") in R._PREVIEW
     R.forget_preview(job)
-    assert str(job.root) not in R._PREVIEW
+    assert not any(k[0] == str(job.root) for k in R._PREVIEW)
     shutil.rmtree(job.root)                   # purge works; forgetting everything afterwards is harmless
     R.forget_preview()

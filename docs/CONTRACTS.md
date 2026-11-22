@@ -48,7 +48,7 @@ W/jobs/<jid>/           jid = j_ + 10 hex (random; no source name in any path)
   motion.json     MotionDoc (motion)       detect/meta.json + detect/<detector>.jsonl.gz (detect)
   tracks.json     TracksDoc (track)        plan.json PlanDoc + review.json ReviewDoc (plan stage, rev 0)
   plan.ops.jsonl  {rev, t, actor, ops, inverse, undone_of?} per accepted edit request (server)
-  review_state.json ReviewState (server)   render/out.mp4 + render/meta.json (render)
+  review_state.json ReviewState (server)   thumbs/<hash>.jpg object thumbnail cache (server)   render/out.mp4 + render/meta.json (render)
   verify/report.json VerifyReport (verify)  export/manifest.json (export)   audit.jsonl (common.log.audit_append)
   logs/<stage>.log (pipeline + stage loggers via common.log.stage_logger)   tmp/ (stage scratch; TMPDIR for children)
 ```
@@ -296,7 +296,8 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `POST /api/jobs/{jid}/plan/undo` · `/plan/redo` | `{base_rev}` | `OpsResponse` |
 | `GET /api/jobs/{jid}/detections?from=&to=&min=0.1&max=1` | | `{frames: {"<n>": [[x0,y0,x1,y1,score,cls], ...]}}` (all detectors; `max=0.3` = "possible face" layer) |
 | `GET /api/jobs/{jid}/frame/{n}.png?mode=final|source&crop=x0,y0,x1,y1&w=` | | PNG from `render.preview_frame` (exact render pixels for `final`) |
-| `GET /api/jobs/{jid}/thumb/{oid}.jpg?n=` | | ≤ 128 px source crop (object middle key, or n) for sheets |
+| `GET /api/jobs/{jid}/thumb/{oid}.jpg?n=` | | ≤ 128 px source crop (object middle key, or n) for sheets. Served by a per-job sweep that decodes the queued frames in increasing order (server/thumbs.py), cached in memory and `<job>/thumbs/`; ETag = (object, frame, box). Extra query params (the UI's `b=` box) are cache keys only |
+| `POST /api/jobs/{jid}/thumbs` | | 204; queue every object's default thumbnail now (the review screen calls it on open) |
 | `POST /api/jobs/{jid}/follow-scene` | `FollowSceneRequest` | `FollowResponse`: object `{id: m<k>, origin: manual, follow: scene, keys: [[n, box, manual, 0]], span: [n0, n1] or shot_bounds}` (not yet in the plan; client sends an `OpPut`); 409 without motion.json |
 | `POST /api/jobs/{jid}/follow-object` | `FollowObjectRequest` | `FollowResponse` (synchronous, ≤ ~10 s) |
 | `GET /api/jobs/{jid}/review` | | `{items: [ReviewItem + {visited, resolution}]}` sorted P0..P3, then n0 (incl. verify residuals as P0) |

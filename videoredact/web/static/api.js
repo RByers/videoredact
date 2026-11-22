@@ -60,7 +60,9 @@ export const api = {
   proxyUrl: id => `/api/jobs/${id}/proxy.mp4`,
   renderUrl: id => `/api/jobs/${id}/render.mp4`,
   frameUrl: (id, n, mode = "final", extra = {}) => `/api/jobs/${id}/frame/${n}.png` + qs({ mode, ...extra }),
-  thumbUrl: (id, oid, n) => `/api/jobs/${id}/thumb/${oid}.jpg` + qs({ n }),
+  // b: the box shown (cache key only; the server derives the box from the plan) so an edited box gets a new URL
+  prefetchThumbs: id => post(`/api/jobs/${id}/thumbs`),
+  thumbUrl: (id, oid, n, b) => `/api/jobs/${id}/thumb/${oid}.jpg` + qs({ n, b }),
 };
 
 // ---- SSE hub with polling fallback. subscribe(kind, fn) -> unsubscribe.

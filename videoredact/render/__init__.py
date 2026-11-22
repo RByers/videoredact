@@ -25,7 +25,7 @@ from ..common.video import FrameReader, open_video
 from ..contracts.models import AudioPlan, IndexDoc, PlanDoc, RenderMeta, Settings
 from . import media
 
-__all__ = ["render", "preview_frame", "plan_hash", "forget_preview"]
+__all__ = ["render", "preview_frame", "thumb_frame", "plan_hash", "forget_preview"]
 
 # test hook: callable(n, planes, fmt) invoked with exactly the planes handed to the encoder for frame n
 _TAP = None
@@ -246,8 +246,15 @@ class _PreviewCtx:
         self.stamp = stamp
 
 
-_PREVIEW: dict[str, _PreviewCtx] = {}
+_PREVIEW: dict[tuple[str, str], _PreviewCtx] = {}
 _PREVIEW_LOCK = threading.Lock()
+
+
+def _pctx(job: JobPaths, slot: str = "view") -> _PreviewCtx:
+    """The cached preview state for (job, slot). Each slot has its own decoder, so a sequential reader (thumbnails)
+    is never made to re-seek by the interactive viewer and vice versa."""
+    with _PREVIEW_LOCK:
+        return _PREVIEW.setdefault((str(job.root), slot), _PreviewCtx(job))
 
 
 def preview_frame(job: JobPaths, n: int, mode: str = "final"):
@@ -256,8 +263,16 @@ def preview_frame(job: JobPaths, n: int, mode: str = "final"):
     Colour conversion for display honours the source matrix (preview only)."""
     if mode not in ("final", "source"):
         raise ValueError("mode must be 'final' or 'source'")
-    with _PREVIEW_LOCK:
-        pc = _PREVIEW.setdefault(str(job.root), _PreviewCtx(job))
+    return _preview(_pctx(job), n, mode)
+
+
+def thumb_frame(job: JobPaths, n: int):
+    """preview_frame(job, n, "source") on a decoder of its own: thumbnail batches ask for frames in increasing order,
+    which this reader then decodes sequentially (FrameReader re-seeks only on a backward step or a long gap)."""
+    return _preview(_pctx(job, "thumbs"), n, "source")
+
+
+def _preview(pc: _PreviewCtx, n: int, mode: str):
     with pc.lock:
         pc.refresh()
         fr = pc.reader.get(n)
@@ -268,8 +283,7 @@ def preview_frame(job: JobPaths, n: int, mode: str = "final"):
 
 def preview_planes(job: JobPaths, n: int):
     """Test helper: the painted planes of frame n (what the encoder is fed) via the preview path."""
-    with _PREVIEW_LOCK:
-        pc = _PREVIEW.setdefault(str(job.root), _PreviewCtx(job))
+    pc = _pctx(job)
     with pc.lock:
         pc.refresh()
         fr = pc.reader.get(n)
@@ -280,7 +294,7 @@ def forget_preview(job: Optional[JobPaths] = None) -> None:
     """Close cached preview readers (one job, or all). Call before purging a job directory so no deleted source stays
     open (and on disk) inside the server process."""
     with _PREVIEW_LOCK:
-        keys = [str(job.root)] if job is not None else list(_PREVIEW)
+        keys = [k for k in _PREVIEW if job is None or k[0] == str(job.root)]
         for k in keys:
             pc = _PREVIEW.pop(k, None)
             if pc is not None:

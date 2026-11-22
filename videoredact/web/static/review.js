@@ -32,6 +32,7 @@ export async function mount(root, { args }) {
   const plan = planR.data;
   S.canUndo = planR.headers.get("X-Can-Undo") === "1"; S.canRedo = planR.headers.get("X-Can-Redo") === "1";
   setPlan(plan);
+  api.prefetchThumbs(jid).catch(() => {});     // start the server's thumbnail sweep while the user looks around
   S.brushFollow = "none";
   root.classList.add("fullscreen");
 

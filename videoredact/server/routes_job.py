@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Optional
 import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from ..common.jsonio import read_json
@@ -19,7 +21,7 @@ from ..contracts import dump
 from ..contracts.api import FollowObjectRequest, FollowResponse, FollowSceneRequest, OpsRequest, OpsResponse
 from ..contracts.models import PlanObject, _M
 from ..pipeline import docs, registry
-from . import planops
+from . import planops, thumbs
 from .core import OID_RE, ApiError, Ctx, get_ctx
 
 router = APIRouter()
@@ -195,8 +197,7 @@ def frame_png(jid: str, n: int, mode: str = Query("final", pattern="^(final|sour
     return Response(buf.tobytes(), media_type="image/png")
 
 
-@router.get("/api/jobs/{jid}/thumb/{oid}.jpg")
-def thumb(jid: str, oid: str, n: Optional[int] = None, ctx: Ctx = Depends(get_ctx)):
+def _thumb_key(ctx: Ctx, jid: str, oid: str, n: Optional[int]):
     job = ctx.job(jid)
     plan = docs.plan_doc(job)
     if plan is None or not OID_RE.match(oid):
@@ -204,26 +205,45 @@ def thumb(jid: str, oid: str, n: Optional[int] = None, ctx: Ctx = Depends(get_ct
     obj = next((o for o in plan.objects if o.id == oid), None)
     if obj is None:
         raise ApiError(404, "no_such_object", oid)
-    od = obj.model_dump(mode="json", by_alias=True)
     if n is None:
         n = obj.keys[len(obj.keys) // 2][0]                   # the object's middle key
     _check_frame(job, n)
-    box = box_at(od, n)
+    box = box_at(obj.model_dump(mode="json", by_alias=True), n)
     if box is None:                                           # outside its span: nearest key
         k = min(obj.keys, key=lambda k: abs(k[0] - n))
         box = k[1:5]
-    img = _preview(ctx, job, n, "source")
-    H, W = img.shape[:2]
-    x0, y0, x1, y1 = box[:4]
-    mx, my = max(4.0, 0.3 * (x1 - x0)), max(4.0, 0.3 * (y1 - y0))
-    a, b = max(0, int(x0 - mx)), max(0, int(y0 - my))
-    c, d = min(W, int(x1 + mx) + 1), min(H, int(y1 + my) + 1)
-    if c - a < 2 or d - b < 2:
-        raise ApiError(404, "empty_crop", "object box outside the frame")
-    img = _resize(img[b:d, a:c], max_side=128)
-    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(np.ascontiguousarray(img), cv2.COLOR_RGB2BGR),
-                           [cv2.IMWRITE_JPEG_QUALITY, 80])
-    return Response(buf.tobytes(), media_type="image/jpeg")
+    return _prefetch(job, plan), thumbs.thumb_key(oid, n, box)
+
+
+def _prefetch(job, plan) -> thumbs.JobThumbs:
+    """Queue every object's default thumbnail (once per plan version) on the job's thumbnail sweep."""
+    jt = thumbs.for_job(job)
+    jt.prefetch(plan, [thumbs.thumb_key(o.id, o.keys[len(o.keys) // 2][0], o.keys[len(o.keys) // 2][1:5])
+                       for o in plan.objects])
+    return jt
+
+
+@router.post("/api/jobs/{jid}/thumbs", status_code=204)
+def prefetch_thumbs(jid: str, ctx: Ctx = Depends(get_ctx)):
+    """Start the thumbnail sweep now (the review screen calls this on open, before the objects list asks)."""
+    job = ctx.job(jid)
+    plan = docs.plan_doc(job)
+    if plan is None:
+        raise ApiError(404, "no_plan", "no plan yet")
+    _prefetch(job, plan)
+    return Response(status_code=204)
+
+
+@router.get("/api/jobs/{jid}/thumb/{oid}.jpg")
+async def thumb(jid: str, oid: str, request: Request, n: Optional[int] = None, ctx: Ctx = Depends(get_ctx)):
+    """Crop of the object at frame n (default: its middle key), from the job's batched thumbnail sweep
+    (server.thumbs). ETag = the (object, frame, box) key, so a re-rendered list revalidates without any decoding."""
+    jt, key = await run_in_threadpool(_thumb_key, ctx, jid, oid, n)
+    etag = '"' + hashlib.sha1(repr(key).encode()).hexdigest()[:20] + '"'
+    hdrs = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=hdrs)
+    return Response(await jt.get(key), media_type="image/jpeg", headers=hdrs)
 
 
 # ------------------------------------------------------------------------------------------------ follow

@@ -274,10 +274,16 @@ def test_frame_png(fxc):
         assert fxc.get(f"/api/jobs/{FJ}/frame/5.png", params={"w": 2}).status_code == 422
 
 
+def fake_thumb_frame(job, n):
+    return fake_preview(job, n, "source")
+
+
 def test_thumb(fxc):
-    with registry.override(preview_frame=fake_preview):
+    with registry.override(thumb_frame=fake_thumb_frame):
         r = fxc.get(f"/api/jobs/{FJ}/thumb/t1.jpg")
         assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        again = fxc.get(f"/api/jobs/{FJ}/thumb/t1.jpg", headers={"If-None-Match": r.headers["etag"]})
+        assert again.status_code == 304 and again.headers["etag"] == r.headers["etag"]
         im = decode(r.content)
         assert max(im.shape[:2]) <= 128 and min(im.shape[:2]) >= 8
         r2 = fxc.get(f"/api/jobs/{FJ}/thumb/t1.jpg", params={"n": 12})
@@ -285,6 +291,36 @@ def test_thumb(fxc):
         assert fxc.get(f"/api/jobs/{FJ}/thumb/zzz.jpg").status_code == 404
         assert fxc.get(f"/api/jobs/{FJ}/thumb/t1.jpg", params={"n": 999}).status_code == 404
         assert fxc.get(f"/api/jobs/{MJ}/thumb/m1.jpg").status_code == 200          # manual job object (motion path)
+
+
+def test_thumbs_are_one_sweep_in_frame_order(fxc, fxw):
+    """The first thumbnail request queues every object's default thumbnail; one worker decodes each needed frame
+    once, in increasing order, and later requests are served from memory without decoding."""
+    from videoredact.server import thumbs
+    plan = read_json(fxw / "jobs" / FJ / "plan.json")
+    mids = {o["id"]: o["keys"][len(o["keys"]) // 2][0] for o in plan["objects"]}
+    seen = []
+
+    def spy(job, n):
+        seen.append(n)
+        return fake_thumb_frame(job, n)
+    with registry.override(thumb_frame=spy):
+        jt = thumbs.for_job(JobPaths.for_id(FJ, fxw))
+        last = max(mids, key=mids.get)
+        assert fxc.get(f"/api/jobs/{FJ}/thumb/{last}.jpg").status_code == 200
+        for oid in mids:
+            assert fxc.get(f"/api/jobs/{FJ}/thumb/{oid}.jpg").status_code == 200
+        with jt.cond:
+            assert jt.cond.wait_for(lambda: jt.worker is None, 5)
+    assert len(mids) > 1 and seen == sorted(set(mids.values()))
+    thumbs.forget()
+    seen.clear()                                    # a fresh server process: served from <job>/thumbs, no decoding
+    with registry.override(thumb_frame=spy):
+        assert fxc.post(f"/api/jobs/{FJ}/thumbs").status_code == 204
+        for oid in mids:
+            assert fxc.get(f"/api/jobs/{FJ}/thumb/{oid}.jpg").status_code == 200
+    assert seen == []
+    thumbs.forget()
 
 
 # ------------------------------------------------------------------------------------------------ follow-*

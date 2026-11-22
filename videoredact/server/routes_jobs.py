@@ -187,6 +187,8 @@ def purge(jid: str, confirm: str = "", ctx: Ctx = Depends(get_ctx)):
         bid = doc.batch_id
         try:
             from ..render import forget_preview
+            from . import thumbs
+            thumbs.forget(job)           # stop the thumbnail sweep first: it would reopen the source
             forget_preview(job)          # close cached decoders / preview state before the files go away
         except Exception:  # noqa: BLE001 - purge must not fail on cache cleanup
             pass

@@ -180,7 +180,18 @@ function objectsPane() {
   const list = h("div", { class: "olist" });
   const bulk = h("div", { class: "bulk" });
   el.append(h("div", { class: "row filt" }, search, clsSel, stSel, scoreBox), bulk, list);
-  const thumb = o => { const mid = o.keys[Math.floor(o.keys.length / 2)]; return api.thumbUrl(S.jid, o.id, mid ? mid[0] : undefined); };
+  const thumb = o => { const mid = o.keys[Math.floor(o.keys.length / 2)]; return api.thumbUrl(S.jid, o.id, mid ? mid[0] : undefined, mid ? mid.slice(1, 5).map(Math.round).join(",") : undefined); };
+  // One <img> per thumbnail URL, re-attached on every render: rebuilding the rows (each selection / filter change)
+  // must not abort and restart loads that are still waiting for the server's thumbnail sweep.
+  let imgs = new Map(), imgsJob = null;
+  const thumbImg = (o, cls) => {
+    if (imgsJob !== S.jid) { imgs = new Map(); imgsJob = S.jid; }
+    const url = thumb(o);
+    let im = imgs.get(url);
+    if (!im) { im = h("img", { src: url, loading: "lazy", alt: "" }); imgs.set(url, im); if (imgs.size > 20000) imgs.clear(); }
+    im.className = cls || "";
+    return im;
+  };
   function render() {
     const objs = visibleObjects();
     clear(bulk);
@@ -236,7 +247,7 @@ function objectsPane() {
   function listRow(o) {
     const [a, b] = spanOf(o);
     const r = h("div", { class: "orow" + (S.sel.has(o.id) ? " sel" : "") + (S.primary === o.id ? " pri" : "") + (o.enabled ? "" : " off"), dataset: { id: o.id } },
-      h("img", { src: thumb(o), loading: "lazy", alt: "", class: "th" }),
+      thumbImg(o, "th"),
       h("div", { class: "grow ot" }, h("div", {}, h("i", { class: "dot", style: { background: col(o) } }), h("b", {}, o.label || o.id), h("span", { class: "dim" }, `  ${o.cls} - ${o.style || "default"}`)),
         h("div", { class: "dim small" }, `frames ${a}-${b} - ${o.keys.length} key${o.keys.length > 1 ? "s" : ""}${scoreOf(o) != null ? ` - score ${scoreOf(o).toFixed(2)}` : ""}`), h("div", { class: "bdg" }, badges(o))),
       h("label", { class: "tgl", title: "Redact this object (D)", onclick: e => e.stopPropagation() },
@@ -253,7 +264,7 @@ function objectsPane() {
   }
   function sheetCell(o) {
     const c = h("div", { class: "cell" + (S.sel.has(o.id) ? " sel" : "") + (o.enabled ? "" : " off"), title: `${o.label || o.id}  ${o.cls}  frames ${spanOf(o).join("-")}${scoreOf(o) != null ? `  score ${scoreOf(o).toFixed(2)}` : ""}  (${o.enabled ? "redacted" : "NOT redacted"})`, dataset: { id: o.id } },
-      h("img", { src: thumb(o), loading: "lazy", alt: "" }), h("span", { class: "cl" }, o.label || o.id), h("i", { class: "st" }, o.enabled ? "■" : "□"));
+      thumbImg(o), h("span", { class: "cl" }, o.label || o.id), h("i", { class: "st" }, o.enabled ? "■" : "□"));
     c.addEventListener("click", e => { if (e.detail > 1) return; E.select(o.id, { toggle: true }); });
     c.addEventListener("dblclick", () => { E.select(o.id); S.seekFrame(spanOf(o)[0]); });
     return c;

@@ -16,6 +16,7 @@ from ..common.jobs import STAGE_FUNCS
 DEFAULTS: dict[str, str] = {
     **STAGE_FUNCS,
     "preview_frame": "videoredact.render:preview_frame",
+    "thumb_frame": "videoredact.render:thumb_frame",
     "follow_object": "videoredact.track:follow_object",
     "hygiene_audit": "videoredact.export:hygiene_audit",
     "calibrate": "videoredact.bench:calibrate",
