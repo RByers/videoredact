@@ -47,7 +47,7 @@ def test_backend_falls_back_to_cpu(monkeypatch):
     from videoredact.detect.backends import create
     monkeypatch.setenv("VIDEOREDACT_FORCE_CPU", "1")
     d = create("scrfd10g")
-    assert d.provider == "CPU"
+    assert (d.provider, d.accel) == ("CPU", "cpu")
     rng = np.random.default_rng(0)
     out = d.detect(rng.integers(0, 255, (480, 640, 3), dtype=np.uint8), ("full", "tiles"))
     assert isinstance(out, list) and all(len(x) == 6 and isinstance(x[0], float) for x in out)
@@ -71,6 +71,13 @@ def test_fix_input_dims_and_split_match_original():
     for a, b in zip(ort.InferenceSession(raw, providers=cpu).run(None, x), fixed.run(None, x)):
         assert np.allclose(a, b, atol=1e-5)
 
+    # ANE variant: the ResNet-D AveragePools' ceil_mode=1 -> 0 is exact on the static 640 input
+    from videoredact.common.onnx_edit import set_int_attr
+    floor, n = set_int_attr(fix_input_dims(raw, {2: 640, 3: 640}), "AveragePool", "ceil_mode", 0)
+    assert n == 3
+    for a, b in zip(fixed.run(None, x), ort.InferenceSession(floor, providers=cpu).run(None, x)):
+        assert np.array_equal(a, b)
+
     raw = model_path(MODELS["rtmo_m"]["file"]).read_bytes()
     last_conv = max(i for i, n in enumerate(list_nodes(raw)) if n["op_type"] == "Conv")
     head, tail, cross = split(raw, last_conv)
@@ -83,3 +90,42 @@ def test_fix_input_dims_and_split_match_original():
     out = tail.run(None, dict(zip(cross, head.run(cross, {"input": img}))))
     for a, b in zip(ref, out):
         assert a.shape == b.shape and np.allclose(a, b, atol=1e-3)
+
+
+def test_scrfd_accel_ane_with_gpu_fallback(monkeypatch):
+    """SCRFD defaults to the Neural Engine (CoreML NeuralNetwork format, whole graph in one partition) and falls back
+    to the GPU (MLProgram) when that format cannot be loaded."""
+    _need("scrfd10g")
+    import onnxruntime as ort
+    if "CoreMLExecutionProvider" not in ort.get_available_providers():
+        pytest.skip("no CoreML EP")
+    monkeypatch.delenv("VIDEOREDACT_SCRFD_ACCEL", raising=False)
+    from videoredact.detect import scrfd
+    img = np.zeros((720, 1280, 3), np.uint8)
+    d = scrfd.SCRFD(lanes=2)
+    assert (d.provider, d.accel, len(d.pool.sessions)) == ("CoreML", "ane", 2)
+    assert d.detect(img, ("full", "tiles")) == []
+    # fp16 on the ANE: face scores stay within a few thousandths of the CPU's
+    from videoredact.common.paths import model_path
+    from videoredact.common.presets import MODELS
+    from videoredact.common.onnx_edit import fix_input_dims
+    cpu = ort.InferenceSession(fix_input_dims(model_path(MODELS["scrfd10g"]["file"]).read_bytes(), {2: 640, 3: 640}),
+                               providers=["CPUExecutionProvider"])
+    x = {"input.1": np.random.default_rng(0).standard_normal((1, 3, 640, 640)).astype(np.float32)}
+    for a, b in zip(cpu.run(None, x)[:3], d.sess.run(None, x)[:3]):
+        assert np.abs(a - b).max() < 0.02
+    d.close()
+
+    real = scrfd.ort_session
+
+    def no_ane(model, *a, coreml=None, **kw):
+        if (coreml or {}).get("ModelFormat") == "NeuralNetwork":
+            return (None, "") if kw.get("cpu_fallback", True) is False else real(model, "cpu")
+        return real(model, *a, coreml=coreml, **kw)
+    monkeypatch.setattr(scrfd, "ort_session", no_ane)
+    d = scrfd.SCRFD(lanes=2)
+    assert (d.provider, d.accel, len(d.pool.sessions)) == ("CoreML", "gpu", 2)
+    d.close()
+    monkeypatch.setenv("VIDEOREDACT_SCRFD_ACCEL", "gpu")
+    monkeypatch.setattr(scrfd, "ort_session", real)
+    assert scrfd.SCRFD().accel == "gpu"

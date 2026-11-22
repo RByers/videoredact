@@ -21,11 +21,11 @@ MODELS = {   # id -> file in models/, sha256 (also in scripts/deps.lock), licenc
               "sha256": "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"},
 }
 
-# Detection passes per preset. face = SCRFD-10G (CoreML EP): full = whole frame (letterboxed 640),
+# Detection passes per preset. face = SCRFD-10G (CoreML EP, Neural Engine): full = whole frame (letterboxed 640),
 # tiles = 640 px tiles 25% overlap, up2 = 320 px tiles upscaled 2x. head = RTMO-m -> keypoint head boxes.
 PRESETS: dict[str, dict] = {
     "fast": {
-        "label": "Fast", "description": "Large/medium faces. No head fallback. ~0.1 s per 1080p frame (~3 machine-min per video-min) [M].",
+        "label": "Fast", "description": "Large/medium faces. No head fallback. ~0.03 s per 1080p frame (~1 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 3, "up2_every": 0},            # 56 + 497/3
         "head": {"default_on": False, "full_every": 2, "tiles_every": 0},       # used only if forced on
         "plate": {"full_every": 3, "tiles_every": 3},
@@ -34,7 +34,7 @@ PRESETS: dict[str, dict] = {
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "balanced": {
-        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.33 s per 1080p frame (~10 machine-min per video-min) [M].",
+        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.14 s per 1080p frame (~4 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 2, "up2_every": 6},            # 56 + 497/2 + 2x tiles staggered /6 (P13)
         "head": {"default_on": True, "full_every": 2, "tiles_every": 6},        # 132/2 + 1170/6
         "plate": {"full_every": 1, "tiles_every": 3},
@@ -43,7 +43,7 @@ PRESETS: dict[str, dict] = {
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "thorough": {
-        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~0.70 s per 1080p frame (~21 machine-min per video-min) [M].",
+        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~0.22 s per 1080p frame (~7 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 1, "up2_every": 2},            # 56 + 497 + ~2000/2 (P13)
         "head": {"default_on": True, "full_every": 1, "tiles_every": 3},        # 132 + 1170/3
         "plate": {"full_every": 1, "tiles_every": 1},

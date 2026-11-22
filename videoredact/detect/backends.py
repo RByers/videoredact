@@ -58,9 +58,11 @@ def coreml_cache_dir() -> Optional[str]:
 
 
 def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0, warmup: Optional[dict] = None,
-                label: str = "") -> tuple["object", str]:
-    """Create an InferenceSession. provider "coreml" tries the CoreML EP (MLProgram, ALL compute units) and verifies
-    it with one warm-up run on `warmup` feeds; any failure -> CPU session (logged). Returns (session, "CoreML"|"CPU").
+                label: str = "", coreml: Optional[dict] = None, cpu_fallback: bool = True) -> tuple["object", str]:
+    """Create an InferenceSession. provider "coreml" tries the CoreML EP (MLProgram, ALL compute units; `coreml`
+    overrides those EP options, e.g. {"ModelFormat": "NeuralNetwork"} for the Neural Engine) and verifies it with one
+    warm-up run on `warmup` feeds; any failure -> CPU session (logged), or (None, "") with cpu_fallback=False so the
+    caller can try other CoreML options first. Returns (session, "CoreML"|"CPU").
     VIDEOREDACT_FORCE_CPU=1 forces CPU everywhere (debugging, P13 comparisons)."""
     import onnxruntime as ort
     src = model if isinstance(model, bytes) else str(model)
@@ -89,7 +91,7 @@ def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0,
         return ort.InferenceSession(src, so, providers=provs)
 
     if use_coreml:
-        opts = {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}
+        opts = {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL", **(coreml or {})}
         if cache and not isinstance(src, bytes):
             opts["ModelCacheDirectory"] = cache
         try:
@@ -99,8 +101,10 @@ def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0,
             if "CoreMLExecutionProvider" in s.get_providers():
                 return s, "CoreML"
         except Exception as e:      # noqa: BLE001 - any EP failure means "use CPU"
-            log.warning("CoreML EP failed for %s (%s: %s); falling back to CPU", label, type(e).__name__,
-                        str(e)[:200])
+            log.warning("CoreML EP (%s) failed for %s (%s: %s); %s", opts.get("ModelFormat"), label,
+                        type(e).__name__, str(e)[:200], "falling back to CPU" if cpu_fallback else "trying the next option")
+        if not cpu_fallback:
+            return None, ""
     return make(["CPUExecutionProvider"]), "CPU"
 
 

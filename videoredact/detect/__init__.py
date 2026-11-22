@@ -170,7 +170,8 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
         for d in det_ids:
             kw = {"lanes": lanes} if d == "scrfd10g" else {}
             dets[d] = create(d, **kw)
-            log.info("detector %s on %s", d, dets[d].provider)
+            log.info("detector %s on %s%s", d, dets[d].provider,
+                     f" ({dets[d].accel.upper()})" if getattr(dets[d], "accel", "cpu") != "cpu" else "")
     except Exception:
         w.close()
         raise
@@ -279,7 +280,8 @@ def detect(job: JobPaths, settings: Settings, progress: ProgressFn = null_progre
     stats = {"elapsed_s": round(el, 1), "ms_per_frame": round(1000 * el / max(1, processed), 1),
              "resumed_at": start, "full_set_frames": n_full_set,
              "tile_cache_hits": sum(c.hits for c in caches.values()),
-             "tile_cache_misses": sum(c.misses for c in caches.values()), "lanes": lanes, "preset_cfg": cfg}
+             "tile_cache_misses": sum(c.misses for c in caches.values()), "lanes": lanes, "preset_cfg": cfg,
+             "accel": {d: a.accel for d, a in dets.items() if hasattr(a, "accel")}}
     atomic_write_json(job.detect_meta, DetectMeta(preset=settings.preset, n_frames=N, detectors=metas,
                                                   elapsed_s=round(el, 1), stats=stats))
     log.info("detect done: %.1f s (%.0f ms/frame), full-set frames %d, tile cache %d hits / %d misses", el,

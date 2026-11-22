@@ -185,3 +185,32 @@ def split(model: bytes, last_head_node: int) -> tuple[bytes, bytes, list[str]]:
     for fn, _, v, raw in fields(model):
         tail += _ld(7, bytes(out)) if fn == 7 else raw
     return head, bytes(tail), cross
+
+
+def set_int_attr(model: bytes, op_type: str, attr: str, value: int) -> tuple[bytes, int]:
+    """Return (model with every `op_type` node's INT attribute `attr` set to `value`, number of nodes changed).
+    Used to clear SCRFD's AveragePool ceil_mode=1 (the ResNet-D shortcut, k=2 s=2): the CoreML EP's NeuralNetwork
+    format rejects ceil_mode=1, and on the static 640 input every pooled map has even H/W, where ceil and floor
+    give the same output. Path: NodeProto.attribute(5) > AttributeProto{name=1, i=3 (varint)}."""
+    count = 0
+
+    def node(buf: bytes) -> bytes:
+        nonlocal count
+        if node_info(buf)["op_type"] != op_type:
+            return buf
+        out = bytearray()
+        for fn, wt, v, raw in fields(buf):
+            if fn == 5 and wt == 2 and any(f == 1 and x == attr.encode() for f, _, x, _ in fields(v)):
+                a = bytearray()
+                for f2, _, _, r2 in fields(v):
+                    a += (_enc_varint(3 << 3) + _enc_varint(value)) if f2 == 3 else r2
+                out += _ld(5, bytes(a))
+                count += 1
+            else:
+                out += raw
+        return bytes(out)
+
+    def graph(g: bytes) -> bytes:
+        return b"".join(_ld(1, node(v)) if fn == 1 and wt == 2 else raw for fn, wt, v, raw in fields(g))
+
+    return _replace(model, 7, graph), count

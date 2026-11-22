@@ -242,7 +242,7 @@ def test_estimate_arithmetic(fx_work, work):
     assert (fin - start).total_seconds() == pytest.approx(est["total_s"], abs=1.0)
     # presets scale detect cost; switches zero stages
     t = c.post("/api/estimate", json={**body, "settings": {**body["settings"], "preset": "thorough"}}).json()
-    assert t["files"][0]["stages"]["detect"] > est["files"][0]["stages"]["detect"] * 1.3
+    assert t["files"][0]["stages"]["detect"] > est["files"][0]["stages"]["detect"] * 1.05   # 90 frames: per-file 5 s dominates
     assert t["total_s"] > est["total_s"]
     off = Settings()
     off.detect.enabled = off.motion.enabled = False

@@ -7,9 +7,18 @@ Views (combined per frame by the cadence in detect/__init__.py):
 The shipped model has a fixed batch of 1 and dynamic H/W. Every view feeds exactly 640x640, and the input is fixed
 to 1x3x640x640 at load (onnx_edit.fix_input_dims): with dynamic H/W the CoreML EP rejects the FPN Resize/Reshape
 nodes and splits the graph into 4 CoreML/CPU partitions (~59 ms per tile on the M1); static, all 137 nodes run in
-one CoreML partition (~21 ms, outputs identical to CPU). Detections of all views are merged with a union-preserving NMS (boxes.merge_dets)."""
+one CoreML partition.
+Accelerator (`accel`): "ane" (default) compiles the CoreML NeuralNetwork format, which CoreML schedules on the Neural
+Engine in fp16 (~4 ms per tile with 2 lanes; scores within ~0.003 of CPU); its three ResNet-D shortcut AveragePools
+are switched from ceil_mode=1 (unsupported there; it would split the graph into 4 partitions with CPU hops, ~11 ms
+and erratic with 2 lanes) to 0, which is identical on the even-sized maps of the 640 input. "gpu" compiles MLProgram
+(fp32 on the GPU, ~21 ms per tile, outputs identical to CPU). The ANE also leaves the GPU to RTMO, which runs at the
+same time. If ANE fails to load, the GPU path is tried, then CPU. VIDEOREDACT_SCRFD_ACCEL=gpu|ane overrides.
+Detections of all views are merged with a union-preserving NMS (boxes.merge_dets)."""
 from __future__ import annotations
 
+import logging
+import os
 import time
 
 import cv2
@@ -17,10 +26,14 @@ import numpy as np
 
 from .backends import Detector, SessionPool, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, merge_dets, nms
-from ..common.onnx_edit import fix_input_dims
+from ..common.onnx_edit import fix_input_dims, set_int_attr
+
+log = logging.getLogger("videoredact.detect")
 
 SIZE = 640
 STRIDES = (8, 16, 32)
+# CoreML EP options per accelerator (backends.ort_session `coreml`); MLComputeUnits stays ALL in both
+ACCEL = {"ane": {"ModelFormat": "NeuralNetwork"}, "gpu": {"ModelFormat": "MLProgram"}}
 
 
 def letterbox(img: np.ndarray, size: int = SIZE) -> tuple[np.ndarray, float]:
@@ -47,17 +60,43 @@ class SCRFD(Detector):
     classes = ("face",)
 
     def __init__(self, provider: str = "coreml", score: float = 0.1, threads: int = 0, tile: int = SIZE,
-                 overlap: float = 0.25, lanes: int = 1):
+                 overlap: float = 0.25, lanes: int = 1, accel: str = "ane"):
         raw = check_model(self.model_id).read_bytes()
         try:
             model = fix_input_dims(raw, {2: SIZE, 3: SIZE})
         except (ValueError, IndexError):
             model = raw
+        static = model is not raw           # the ceil_mode edit below is exact only on the static 640 input
         dummy = {"input.1": np.zeros((1, 3, SIZE, SIZE), np.float32)}
-        sessions = []
-        for _ in range(max(1, lanes)):
-            s, self.provider = ort_session(model, provider, threads, warmup=dummy, label=self.id)
-            sessions.append(s)
+        accel = os.environ.get("VIDEOREDACT_SCRFD_ACCEL") or accel
+        n = max(1, lanes)
+
+        def lanes_on(a: str) -> tuple[list, str]:
+            m = model
+            if a == "ane" and static:
+                try:
+                    m = set_int_attr(model, "AveragePool", "ceil_mode", 0)[0]
+                except (ValueError, IndexError):
+                    pass
+            out, prov = [], ""
+            for _ in range(n):
+                s, prov = ort_session(m, provider, threads, warmup=dummy, label=f"{self.id}-{a}", coreml=ACCEL[a],
+                                      cpu_fallback=False)
+                if s is None:
+                    return [], ""
+                out.append(s)
+            return out, prov
+
+        sessions: list = []
+        self.provider, self.accel = "CPU", "cpu"
+        for a in (["ane", "gpu"] if accel == "ane" else ["gpu"]):
+            sessions, prov = lanes_on(a)
+            if sessions:                    # CoreML on `a`, or CPU when CoreML is off (provider "cpu", FORCE_CPU)
+                self.provider, self.accel = prov, (a if prov == "CoreML" else "cpu")
+                break
+            log.warning("SCRFD: CoreML on the %s failed", a.upper())
+        if not sessions:
+            sessions = [ort_session(model, "cpu", threads, label=self.id)[0] for _ in range(n)]
         self.sess = sessions[0]
         self.pool = SessionPool(sessions)
         self.inp = self.sess.get_inputs()[0].name

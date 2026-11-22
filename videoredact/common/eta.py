@@ -17,12 +17,12 @@ from ..contracts.models import Calibration, Estimate, FileEstimate, FileProbe, O
 from .jsonio import append_jsonl, atomic_write_json
 from .presets import class_enabled, head_fallback, stage_enabled
 
-# s per Mpx-frame; measured on the M1 at 1080p (mixkit_4437, static-shape SCRFD + split RTMO on CoreML, SCRFD and
-# RTMO in concurrent worker threads): total detect fast 96 ms, balanced 333, thorough 703 per frame incl. the preset's
-# default head pass (extra_cost head_*, split off in proportion to the detectors' sequential times), i.e. ~3 / 10 / 21
-# machine-min per video-min (was 428 / 776 with the detectors run one after the other, 1174 / 2104 before the
-# CoreML graph fixes)
-_FACE = {"fast": 0.046, "balanced": 0.104, "thorough": 0.243}
+# s per Mpx-frame; measured on the M1 at 1080p (mixkit_4437, SCRFD on the Neural Engine (2 lanes) + split RTMO on
+# the GPU, in concurrent worker threads): total detect fast 26 ms, balanced 137, thorough 220 per frame incl. the
+# preset's default head pass (extra_cost head_*, split off in proportion to the detectors' own times), i.e. ~0.8 / 4 /
+# 7 machine-min per video-min (was 81 / 326 / 680 with SCRFD on the GPU, 96 / 428 / 776 with the detectors run one
+# after the other, 172 / 1174 / 2104 before the CoreML graph fixes). RTMO is now the longer of the two.
+_FACE = {"fast": 0.0125, "balanced": 0.023, "thorough": 0.043}
 # verify: measured on the same 1080p clip (937 frames, YuNet on CoreML overlapped with the pixel checks): 39 ms per
 # frame = 0.019 s per Mpx-frame, ~1.2 machine-min per video-min (was 75 ms with YuNet on the CPU); short 720p clips
 # measure ~0.03 (tiles are a larger share per Mpx, fixed costs count more)
@@ -32,7 +32,7 @@ _COMMON = {"ingest": 0.005, "motion": 0.002, "track": 0.0005, "plan": 0.0002, "r
 
 def default_calibration() -> Calibration:
     cost = {p: {**_COMMON, "detect": f} for p, f in _FACE.items()}
-    extra = {"head_fast": 0.008, "head_balanced": 0.056, "head_thorough": 0.096,
+    extra = {"head_fast": 0.008, "head_balanced": 0.043, "head_thorough": 0.064,
              "plate_fast": 0.017, "plate_balanced": 0.025, "plate_thorough": 0.051, "text": 0.005}
     per_file = {"ingest": 2.0, "motion": 0.5, "detect": 5.0, "track": 1.0, "plan": 0.5, "render": 2.0,
                 "verify": 5.0, "export": 1.0}

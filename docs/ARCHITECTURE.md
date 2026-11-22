@@ -84,16 +84,16 @@ SAR corrected), colour/HDR flags. Every decoding stage asserts the frame count (
 reads `n = round(mediaTime·F)` (PUI **[M]** 0 mismatches).
 
 ## 7. Detection
-**Profile (default, NON-COMMERCIAL):** SCRFD-10G (CoreML EP) multi-scale for faces (PRC **[M]** WIDER subset: 95.0 %
+**Profile (default, NON-COMMERCIAL):** SCRFD-10G (CoreML EP, Neural Engine) multi-scale for faces (PRC **[M]** WIDER subset: 95.0 %
 recall ≥ 10 px at 3.3 % non-face area; with RTMO heads 95.6 % / 7.3 %), RTMO-m pose → keypoint head boxes as the
 faces class's recall fallback (backs of heads, profiles, looking down; ≥ 64 px 97.6 → 99.9 %). Candidates ≥ 0.1 are
-stored for the "possible face" layer; apply threshold 0.5 (settings). Presets (`common.presets.PRESETS`; ms/frame
-1080p from PRC per-op **[M]**, mixes **[A]**):
+stored for the "possible face" layer; apply threshold 0.5 (settings). Presets (`common.presets.PRESETS`; s/frame
+1080p measured end to end on a 1080p clip **[M]**, SCRFD on the ANE and RTMO on the GPU concurrently):
 | Preset | Faces (SCRFD) | Head fallback (RTMO) | ≈ s/frame 1080p | 10 min 1080p30 |
 |---|---|---|---|---|
-| fast | full every frame, 640 tiles every 3rd | off (optional) | 0.22 | ~1.1 h |
-| balanced (default) | full every frame, tiles every 2nd | on: full every 2nd, tiles every 6th | 0.57 | ~2.9 h |
-| thorough | full + tiles every frame, 2x-upscaled 320 tiles every 4th | on: full every frame, tiles every 3rd | 1.45 | ~7.3 h |
+| fast | full every frame, 640 tiles every 3rd | off (optional) | 0.03 | ~0.1 h |
+| balanced (default) | full every frame, tiles every 2nd | on: full every 2nd, tiles every 6th | 0.14 | ~0.7 h |
+| thorough | full + tiles every frame, 2x-upscaled 320 tiles every 4th | on: full every frame, tiles every 3rd | 0.22 | ~1.1 h |
 At shot cuts (+2 frames) and frames with global motion above the preset limit, every enabled pass runs.
 **Head fallback under "faces"**: on by default in balanced and thorough, off in fast (settings may force it).
 **Optional classes (experimental, off by default):** plates = YOLOv9-t plate ONNX (re-exported without built-in NMS
@@ -107,9 +107,23 @@ because the operator decides which faces to redact.
 **Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), the verify validator
 (YuNet) too, VideoToolbox decode where it helps and VT encode for proxy/render. The CoreML EP only takes a graph
 whole when its shapes are static: SCRFD's input is fixed to 1x3x640x640 at load (all nodes in one CoreML partition,
-~21 ms per tile vs ~59 ms with dynamic H/W); RTMO is split after its last Conv into a static backbone on CoreML and
+~21 ms per tile on the GPU vs ~59 ms with dynamic H/W); RTMO is split after its last Conv into a static backbone on CoreML and
 its dynamic TopK/NMS/keypoint tail on the CPU (~53 ms vs ~220 ms, and no CoreML crash on frames without people);
-plates are cut before NMS. Detections are unchanged (balanced on two clips: every box matched, same scores). Edited models
+plates are cut before NMS. Detections are unchanged (balanced on two clips: every box matched, same scores).
+**SCRFD on the Neural Engine:** compiled in the CoreML *NeuralNetwork* format (`ModelFormat=NeuralNetwork`,
+`MLComputeUnits=ALL`) CoreML runs SCRFD on the ANE in fp16. Its three ResNet-D shortcut AveragePools have
+`ceil_mode=1`, which that format rejects (the graph then splits into 4 partitions with CPU hops: ~11 ms per tile, and
+erratic with 2 lanes, 60-185 ms stalls); on the static 640 input every pooled map has even H/W, so they are set to
+`ceil_mode=0` at load (bit-identical on the CPU EP) and all 137 nodes run in one ANE partition: ~6 ms per call, 2
+lanes ~4 ms per tile of throughput (with pre/post-processing 5.7 vs 18-21 ms on the GPU, MLProgram). MLProgram with
+CPU+ANE compute units is the slow ANE path (2-6x slower); a mixed ANE+GPU lane pool is worse than 2 ANE lanes (the GPU
+lane holds tiles back). The ANE also frees the GPU for RTMO. Accuracy: scores within ~0.003 of CPU on random input
+(p99 0.01-0.02 on real clips); WIDER subset (500 images, product adapter full+tiles+up2, redaction criterion) recall
+identical within noise (≥ 0.3: 89.08 % GPU vs 89.08 % ANE, with RTMO heads 91.23 vs 91.27; 3 faces hit only on the
+GPU, 3 only on the ANE); clip boxes ≥ 0.5: 928 vs 927 (balanced 1080p), 1535 vs 1534 (720p crowd). The differences
+are threshold crossers and merge order flips (`boxes.merge_dets` anchors on the top score, so a 0.001 change can swap
+which box absorbs its neighbours). If the ANE session fails, SCRFD falls back to the GPU (MLProgram), then to the CPU;
+`VIDEOREDACT_SCRFD_ACCEL=gpu` forces the GPU path; detect/meta.json `stats.accel` records which ran. Edited models
 are written to `<work>/cache/coreml/models/` so the CoreML compile cache applies (the edits live in
 `common/onnx_edit.py`, shared by detect and verify). YuNet (verify) gets the same treatment in its own wrapper
 (`verify/redetect.py`, no detect import): stale output shapes dropped, input fixed per call shape (full frame
@@ -123,9 +137,10 @@ thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-fr
 TileCache, so SCRFD and RTMO of a frame run concurrently and either may run up to 4 frames ahead of the other.
 Results are written and checkpointed strictly in frame order (a cancel first finishes the frames already
 submitted), so outputs, resume and cancel are unchanged (byte-identical detections). 1080p ms/frame: balanced
-379 → 333, thorough 759 → 703, 720p balanced 233 → 198, fast unchanged (one detector). The gain is bounded by the
-GPU: SCRFD (2 lanes) and the RTMO backbone are ~90 % GPU time, so overlap only hides the CPU parts (pre/post-
-processing, RTMO's tail); CPU+ANE compute units are 2-6x slower for both models. Decode is not on the critical
+379 → 333, thorough 759 → 703, 720p balanced 233 → 198, fast unchanged (one detector), all with SCRFD on the GPU.
+With SCRFD on the ANE the two detectors no longer share an accelerator: 1080p fast 81 → 26, balanced 326 → 137,
+thorough 680 → 220, 720p balanced 196 → 90, thorough 386 → 164 ms/frame. RTMO (GPU) is now the longer detector of a
+frame, so a third SCRFD lane (or a single one, balanced) changes nothing measurable; 2 lanes stay for fast. Decode is not on the critical
 path (the loop waits < 1 ms/frame for frames; software decode + BGR conversion ~4 ms/frame at 1080p, ~50 at 4K VP9,
 in its own thread). VideoToolbox decode via PyAV `hwaccel` works here (H.264, VP9 incl. 10-bit 4K; same frame set,
 identical BGR on sampled frames) but is not used by detect because it buys nothing there.
@@ -223,10 +238,10 @@ remaining queued stages' estimates + the running stage's `(total − done)/rate`
 |---|---|---|
 | Ingest (copy 80 MB/s, index, proxy) | ~0.3 min | PUI/PRV **[M]** per op |
 | Motion | ~0.1 min | **[A]** |
-| Detect fast / balanced / thorough | ~3 / ~10 / ~21 min | WS-DETECT 1080p clip **[M]** (detectors concurrent) |
+| Detect fast / balanced / thorough | ~0.8 / ~4 / ~7 min | WS-DETECT 1080p clip **[M]** (detectors concurrent, SCRFD on the ANE) |
 | Track + plan | < 0.1 min | **[A]** |
 | Render (VT) / verify incl. re-detection | 0.2 / ~1.2 min | PRV **[M]** / 1080p clip **[M]** (YuNet on CoreML; ~2.2 on CPU) |
-Ten minutes of 1080p30 fit one night at balanced (~1.7 h) and thorough (~3.5 h); 4K costs ~4× (thorough 4K does not fit).
+Ten minutes of 1080p30 detect in ~0.7 h at balanced and ~1.1 h at thorough; 4K costs ~4× (thorough 4K ~4.5 h, fits one night).
 
 ## 16. Web security and host hygiene (T-04, T-08)
 127.0.0.1 only, random port, per-launch token cookie, Host/Origin checks, CSP `default-src 'self'`, no CORS, no
