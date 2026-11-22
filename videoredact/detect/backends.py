@@ -64,6 +64,22 @@ def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0,
     VIDEOREDACT_FORCE_CPU=1 forces CPU everywhere (debugging, P13 comparisons)."""
     import onnxruntime as ort
     src = model if isinstance(model, bytes) else str(model)
+    use_coreml = provider == "coreml" and os.environ.get("VIDEOREDACT_FORCE_CPU") != "1" \
+        and "CoreMLExecutionProvider" in ort.get_available_providers()
+    cache = coreml_cache_dir() if use_coreml else None
+    if cache and isinstance(model, bytes):
+        # In-memory (edited) models: write them to a content-named file so the CoreML compile cache, which is
+        # keyed by model path, applies (compiling the RTMO backbone takes ~10 s; a cached load well under 1 s).
+        try:
+            p = Path(cache) / "models" / f"{label or 'model'}-{hashlib.sha256(model).hexdigest()[:16]}.onnx"
+            if not p.exists():
+                p.parent.mkdir(parents=True, exist_ok=True)
+                tmp = p.with_suffix(".tmp")
+                tmp.write_bytes(model)
+                tmp.replace(p)
+            src = str(p)
+        except OSError:
+            pass
 
     def make(provs):
         so = ort.SessionOptions()
@@ -72,11 +88,9 @@ def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0,
             so.intra_op_num_threads = threads
         return ort.InferenceSession(src, so, providers=provs)
 
-    if provider == "coreml" and os.environ.get("VIDEOREDACT_FORCE_CPU") != "1" \
-            and "CoreMLExecutionProvider" in ort.get_available_providers():
+    if use_coreml:
         opts = {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}
-        cache = coreml_cache_dir()
-        if cache and not isinstance(model, bytes):
+        if cache and not isinstance(src, bytes):
             opts["ModelCacheDirectory"] = cache
         try:
             s = make([("CoreMLExecutionProvider", opts), "CPUExecutionProvider"])
@@ -92,7 +106,8 @@ def ort_session(model: Path | bytes, provider: str = "coreml", threads: int = 0,
 
 class SessionPool:
     """N sessions of one model; run() borrows a free one, so up to N threads infer concurrently (P13: two CoreML
-    sessions of SCRFD give ~1.3x the tile throughput of one; a third adds nothing)."""
+    sessions of SCRFD give ~1.3x the tile throughput of one; a third adds nothing. With the static-shape model the
+gain is ~15 %: the second lane overlaps one tile's numpy pre/post-processing with the other's inference)."""
 
     def __init__(self, sessions: list):
         import queue

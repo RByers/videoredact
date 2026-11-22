@@ -4,9 +4,10 @@ Views (combined per frame by the cadence in detect/__init__.py):
   full   whole frame letterboxed to 640 (faces >= ~30 px at 1080p)
   tiles  native-resolution 640 px tiles, 25 % overlap (faces >= ~10 px)
   up2    320 px tiles upscaled 2x to 640 (faces 5-15 px; thorough only)
-The model has a fixed batch of 1 and dynamic H/W; the CoreML EP compiles one program per input shape, so all
-views feed exactly 640x640 (P13: one 1920x1088 native pass was slower than 8 tiles on CoreML and fell back
-partly to CPU). Detections of all views are merged with a union-preserving NMS (boxes.merge_dets)."""
+The shipped model has a fixed batch of 1 and dynamic H/W. Every view feeds exactly 640x640, and the input is fixed
+to 1x3x640x640 at load (onnx_edit.fix_input_dims): with dynamic H/W the CoreML EP rejects the FPN Resize/Reshape
+nodes and splits the graph into 4 CoreML/CPU partitions (~59 ms per tile on the M1); static, all 137 nodes run in
+one CoreML partition (~21 ms, outputs identical to CPU). Detections of all views are merged with a union-preserving NMS (boxes.merge_dets)."""
 from __future__ import annotations
 
 import time
@@ -16,6 +17,7 @@ import numpy as np
 
 from .backends import Detector, SessionPool, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, merge_dets, nms
+from .onnx_edit import fix_input_dims
 
 SIZE = 640
 STRIDES = (8, 16, 32)
@@ -46,11 +48,15 @@ class SCRFD(Detector):
 
     def __init__(self, provider: str = "coreml", score: float = 0.1, threads: int = 0, tile: int = SIZE,
                  overlap: float = 0.25, lanes: int = 1):
-        path = check_model(self.model_id)
+        raw = check_model(self.model_id).read_bytes()
+        try:
+            model = fix_input_dims(raw, {2: SIZE, 3: SIZE})
+        except (ValueError, IndexError):
+            model = raw
         dummy = {"input.1": np.zeros((1, 3, SIZE, SIZE), np.float32)}
         sessions = []
         for _ in range(max(1, lanes)):
-            s, self.provider = ort_session(path, provider, threads, warmup=dummy, label=self.id)
+            s, self.provider = ort_session(model, provider, threads, warmup=dummy, label=self.id)
             sessions.append(s)
         self.sess = sessions[0]
         self.pool = SessionPool(sessions)

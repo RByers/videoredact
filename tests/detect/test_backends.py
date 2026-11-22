@@ -35,7 +35,10 @@ def test_adapters_on_empty_frame(det_id, model):
     img = np.zeros((720, 1280, 3), np.uint8)
     views = ("full", "tiles")
     assert d.detect(img, views) == []
-    assert d.provider in ("CoreML", "CPU", "CPU+CoreML")
+    assert d.provider in ("CoreML", "CPU", "CoreML+CPU")
+    import onnxruntime as ort
+    if det_id == "rtmo_head" and "CoreMLExecutionProvider" in ort.get_available_providers():
+        assert d.provider == "CoreML+CPU"          # the split must not silently fall back to CPU
     d.close()
 
 
@@ -48,3 +51,35 @@ def test_backend_falls_back_to_cpu(monkeypatch):
     rng = np.random.default_rng(0)
     out = d.detect(rng.integers(0, 255, (480, 640, 3), dtype=np.uint8), ("full", "tiles"))
     assert isinstance(out, list) and all(len(x) == 6 and isinstance(x[0], float) for x in out)
+
+
+def test_fix_input_dims_and_split_match_original():
+    """Static-shape SCRFD and the split RTMO (CoreML backbone + CPU tail) give the original model's outputs."""
+    _need("scrfd10g")
+    _need("rtmo_m")
+    import onnxruntime as ort
+    from videoredact.common.paths import model_path
+    from videoredact.common.presets import MODELS
+    from videoredact.detect.onnx_edit import fix_input_dims, list_nodes, split
+    cpu = ["CPUExecutionProvider"]
+    rng = np.random.default_rng(0)
+
+    raw = model_path(MODELS["scrfd10g"]["file"]).read_bytes()
+    fixed = ort.InferenceSession(fix_input_dims(raw, {2: 640, 3: 640}), providers=cpu)
+    assert fixed.get_inputs()[0].shape == [1, 3, 640, 640]
+    x = {"input.1": rng.standard_normal((1, 3, 640, 640)).astype(np.float32)}
+    for a, b in zip(ort.InferenceSession(raw, providers=cpu).run(None, x), fixed.run(None, x)):
+        assert np.allclose(a, b, atol=1e-5)
+
+    raw = model_path(MODELS["rtmo_m"]["file"]).read_bytes()
+    last_conv = max(i for i, n in enumerate(list_nodes(raw)) if n["op_type"] == "Conv")
+    head, tail, cross = split(raw, last_conv)
+    head = ort.InferenceSession(fix_input_dims(head, {0: 1}), providers=cpu)
+    tail = ort.InferenceSession(tail, providers=cpu)
+    full = ort.InferenceSession(raw, providers=cpu)
+    img = np.full((1, 3, 640, 640), 114, np.float32)
+    img[:, :, 100:600, 250:400] = rng.integers(0, 255, (1, 3, 500, 150))
+    ref = full.run(None, {"input": img})
+    out = tail.run(None, dict(zip(cross, head.run(cross, {"input": img}))))
+    for a, b in zip(ref, out):
+        assert a.shape == b.shape and np.allclose(a, b, atol=1e-3)

@@ -237,7 +237,7 @@ class DetectorMeta(_M):
     model: str                          # file name in models/
     sha256: str
     classes: list[str]
-    provider: str                       # "CoreML" | "CPU" | "Vision"
+    provider: str                       # "CoreML" | "CPU" | "CoreML+CPU" (split graph) | "Vision"
     store_threshold: float              # everything >= this is stored (candidates)
     apply_threshold: float              # >= this becomes a redaction object
     frames_run: int

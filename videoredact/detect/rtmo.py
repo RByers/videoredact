@@ -6,6 +6,7 @@ width); persons without a confident head keypoint produce no box (the "top of th
 false area for little recall in PRC)."""
 from __future__ import annotations
 
+import logging
 import time
 
 import cv2
@@ -13,8 +14,10 @@ import numpy as np
 
 from .backends import Detector, check_model, ort_session, register, run_tiles
 from .boxes import make_tiles, nms
+from .onnx_edit import fix_input_dims, list_nodes, split
 
 SIZE = 640
+log = logging.getLogger("videoredact.detect")
 
 
 def letterbox114(img: np.ndarray, size: int = SIZE) -> tuple[np.ndarray, float]:
@@ -49,34 +52,40 @@ class RTMOHead(Detector):
     classes = ("head",)
 
     def __init__(self, provider: str = "coreml", score: float = 0.3, threads: int = 0, tile: int = SIZE):
-        self.path = check_model(self.model_id)
+        raw = check_model(self.model_id).read_bytes()
         self.threads = threads
-        # The graph's built-in score filter + NMS yields a zero-length tensor on frames without people, which the
-        # CoreML EP cannot handle (P13). No warm-up check is possible; every failing call is re-run on a lazily
-        # created CPU session, and if most calls fail (e.g. empty scenes) the adapter switches to CPU for good.
-        self.sess, self.provider = ort_session(self.path, provider, threads, warmup=None, label=self.id)
-        self.cpu = None
-        self.calls = self.fallbacks = 0
         self.score, self.tile = score, tile
         self.store_threshold = score
         self.timing: dict[str, list[float]] = {}
+        self.head = self.cross = None
+        # The end2end graph has a dynamic batch and a dynamic tail (score filter, TopK, NMS, per-person keypoint
+        # decoding). On the CoreML EP that left 315 of 718 nodes in 12 partitions (~220 ms per pass on the M1) and
+        # crashed on frames without people (zero-length tensors). So the graph is split after its last Conv: the
+        # static backbone + heads (batch fixed to 1) run on CoreML in one partition (~47 ms), the tail on the CPU
+        # (~6 ms). Outputs match the CPU-only model.
+        if provider == "coreml":
+            try:
+                ops = [n["op_type"] for n in list_nodes(raw)]
+                last_conv = max(i for i, op in enumerate(ops) if op == "Conv")
+                head, tail, self.cross = split(raw, last_conv)
+                head = fix_input_dims(head, {0: 1})
+                x = {"input": np.full((1, 3, SIZE, SIZE), 114, np.float32)}
+                self.head, hp = ort_session(head, "coreml", threads, warmup=x, label=self.id + "-backbone")
+                self.sess, _ = ort_session(tail, "cpu", threads, label=self.id + "-tail")
+                self._infer(x["input"])            # verify the pair end to end on an empty frame
+                self.provider = "CoreML+CPU" if hp == "CoreML" else "CPU"
+                return
+            except Exception as e:      # noqa: BLE001 - any failure: run the original model on the CPU
+                log.warning("rtmo_head: backbone/tail split failed (%s: %s); using CPU", type(e).__name__,
+                            str(e)[:200])
+                self.head = self.cross = None
+        self.sess, self.provider = ort_session(raw, "cpu", threads, label=self.id)
 
     def _infer(self, x: np.ndarray):
-        self.calls += 1
-        if self.provider == "CoreML":
-            try:
-                return self.sess.run(None, {"input": x})
-            except Exception:       # noqa: BLE001 - empty result on CoreML; redo on CPU
-                self.fallbacks += 1
-                if self.cpu is None:
-                    self.cpu, _ = ort_session(self.path, "cpu", self.threads, label=self.id + "-cpu")
-                if self.calls >= 30 and self.fallbacks > 0.6 * self.calls:
-                    import logging
-                    logging.getLogger("videoredact.detect").warning(
-                        "rtmo_head: CoreML failed on %d of %d calls; switching to CPU", self.fallbacks, self.calls)
-                    self.sess, self.provider = self.cpu, "CPU+CoreML"
-                return self.cpu.run(None, {"input": x})
-        return self.sess.run(None, {"input": x})
+        if self.head is None:
+            return self.sess.run(None, {"input": x})
+        mid = self.head.run(self.cross, {"input": x})
+        return self.sess.run(None, dict(zip(self.cross, mid)))
 
     def _run(self, img: np.ndarray) -> list[list]:
         canvas, r = letterbox114(img)

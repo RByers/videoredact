@@ -105,7 +105,12 @@ plus a preset. **Validator** (verify only): YuNet 2023mar multi-scale at 0.2 —
 pipeline (old D13 resolved: independent checker). Advisory only: its uncovered faces are reported, never blocking,
 because the operator decides which faces to redact.
 **Accelerators (decision 8):** ONNX models on the CoreML EP (`MLComputeUnits=ALL`: GPU + ANE), YuNet on CPU
-concurrently, VideoToolbox decode where it helps and VT encode for proxy/render. P13 (in WS-DETECT, judged by
+concurrently, VideoToolbox decode where it helps and VT encode for proxy/render. The CoreML EP only takes a graph
+whole when its shapes are static: SCRFD's input is fixed to 1x3x640x640 at load (all nodes in one CoreML partition,
+~21 ms per tile vs ~59 ms with dynamic H/W); RTMO is split after its last Conv into a static backbone on CoreML and
+its dynamic TopK/NMS/keypoint tail on the CPU (~53 ms vs ~220 ms, and no CoreML crash on frames without people);
+plates are cut before NMS. Detections are unchanged (balanced on two clips: every box matched, same scores). Edited models
+are written to `<work>/cache/coreml/models/` so the CoreML compile cache applies. P13 (in WS-DETECT, judged by
 thorough-as-reference, V-A): CPU/CoreML concurrency, batched tiles, RTMO full-frame vs tiles, static-camera tile skip.
 
 ## 8. Tracking and the leak-prevention chain
@@ -198,10 +203,10 @@ remaining queued stages' estimates + the running stage's `(total − done)/rate`
 |---|---|---|
 | Ingest (copy 80 MB/s, index, proxy) | ~0.3 min | PUI/PRV **[M]** per op |
 | Motion | ~0.1 min | **[A]** |
-| Detect fast / balanced / thorough | ~6.7 / ~17 / ~44 min | PRC per op **[M]**, mixes **[A]** |
+| Detect fast / balanced / thorough | ~3 / ~13 / ~23 min | WS-DETECT 1080p clip **[M]** |
 | Track + plan | < 0.1 min | **[A]** |
 | Render (VT) / verify incl. re-detection | 0.2 / ~8 min | PRV **[M]** / **[A]** |
-Ten minutes of 1080p30 fit one night at balanced (~3 h) and thorough (~7.5 h); 4K costs ~4× (thorough 4K does not fit).
+Ten minutes of 1080p30 fit one night at balanced (~2.2 h) and thorough (~4 h); 4K costs ~4× (thorough 4K does not fit).
 
 ## 16. Web security and host hygiene (T-04, T-08)
 127.0.0.1 only, random port, per-launch token cookie, Host/Origin checks, CSP `default-src 'self'`, no CORS, no
