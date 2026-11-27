@@ -302,11 +302,15 @@ def collect_events(ctx: Ctx, cur: _Cursor) -> list[bytes]:
     if wsig != cur.worker_sig:
         cur.worker_sig = wsig
         out.append(_sse("worker", w))
+    # Stat each job.json BEFORE reading it: a write landing between the read and the stat would otherwise pair the
+    # new signature with the old doc, and that change would never be sent. Stat-first at worst re-sends a doc.
+    jobs_dir = ctx.work / "jobs"
+    pre_sig = {p.name: _sig(p / "job.json") for p in jobs_dir.iterdir()} if jobs_dir.is_dir() else {}
     jd = queue.list_job_docs(ctx.work)
     by_id = {j.id: (j, d) for j, d in jd}
     etas = None
     for jid, (job, doc) in by_id.items():
-        js, ps = _sig(job.job_json), _sig(job.progress)
+        js, ps = pre_sig.get(jid, ()), _sig(job.progress)
         if js != cur.job_sig.get(jid):
             cur.job_sig[jid] = js
             etas = etas if etas is not None else views.etasvc.queue_eta(ctx.work, jd)

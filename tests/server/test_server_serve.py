@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -13,21 +14,20 @@ from pathlib import Path
 from videoredact.pipeline.queue import pid_alive
 
 REPO = Path(__file__).resolve().parents[2]
-PORT = 8713
 
 
-def call(path, token, body=None, method=None):
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", method=method or ("POST" if body is not None else "GET"),
+def call(base, path, token, body=None, method=None):
+    req = urllib.request.Request(f"{base}{path}", method=method or ("POST" if body is not None else "GET"),
                                  data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"X-VR-Token": token, "Origin": f"http://127.0.0.1:{PORT}",
+                                 headers={"X-VR-Token": token, "Origin": base,
                                           "Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read() or b"null")
 
 
-def events(token):
+def events(base, token):
     """(event, data) pairs from the server's SSE stream, as they arrive (blocking reads, no polling)."""
-    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/api/events?for=60", headers={"X-VR-Token": token})
+    req = urllib.request.Request(f"{base}/api/events?for=60", headers={"X-VR-Token": token})
     with urllib.request.urlopen(req, timeout=60) as r:
         ev = data = None
         for raw in r:
@@ -45,21 +45,23 @@ def test_serve_end_to_end(work):
     env = {**os.environ, "VIDEOREDACT_WORK": str(work), "VIDEOREDACT_STAGE_PLUGIN": "fakestages",
            "PYTHONPATH": os.pathsep.join([str(REPO), str(REPO / "tests" / "server")]),
            "VIDEOREDACT_NO_CAFFEINATE": "1"}
-    p = subprocess.Popen([sys.executable, "-m", "videoredact", "serve", "--no-browser", "--port", str(PORT)],
+    p = subprocess.Popen([sys.executable, "-m", "videoredact", "serve", "--no-browser", "--port", "0"],
                          env=env, cwd=REPO, stdout=subprocess.PIPE, text=True)
     worker_pid = None
     try:
         line = p.stdout.readline()
-        assert f"http://127.0.0.1:{PORT}/?t=" in line
-        token = line.split("?t=")[1].strip()
-        stream = events(token)            # the socket is bound before the URL is printed: connecting can't race
+        # port 0: the OS picks a free one, so concurrent runs (other checkouts) can't collide on a fixed port
+        m = re.search(r"(http://127\.0\.0\.1:\d+)/\?t=(\S+)", line)
+        assert m, line
+        base, token = m.groups()
+        stream = events(base, token)      # the socket is bound before the URL is printed: connecting can't race
         b = None
         job_status = batch_state = None
         for ev, d in stream:
             if ev == "worker" and d["alive"]:
                 worker_pid = d["pid"]
                 if b is None:             # queue work once the supervised worker is up
-                    b = call("/api/batches", token, {"paths": [str(work / "stick" / "a.mp4")], "settings": {}})
+                    b = call(base, "/api/batches", token, {"paths": [str(work / "stick" / "a.mp4")], "settings": {}})
             elif ev == "job":
                 job_status = d["status"]
             elif ev == "batch" and b and d["id"] == b["id"]:
@@ -67,11 +69,11 @@ def test_serve_end_to_end(work):
             if job_status == "review" and batch_state == "done":
                 break
         stream.close()
-        assert job_status == "review" and call(f"/api/batches/{b['id']}", token)["state"] == "done"
+        assert job_status == "review" and call(base, f"/api/batches/{b['id']}", token)["state"] == "done"
         assert worker_pid != p.pid and pid_alive(worker_pid)
-        assert call("/api/health", token)["worker"]["pid"] == worker_pid
+        assert call(base, "/api/health", token)["worker"]["pid"] == worker_pid
         try:
-            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/api/health", timeout=5)
+            urllib.request.urlopen(f"{base}/api/health", timeout=5)
             raise AssertionError("request without token must fail")
         except urllib.error.HTTPError as e:
             assert e.code == 403
