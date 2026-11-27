@@ -113,8 +113,8 @@ export async function mount(root, { args }) {
   video.addEventListener("seeked", () => { // fallback when rVFC is unavailable or throttled (hidden tab)
     setTimeout(() => { if (!rvfcSeen || video.paused) { const n = frameFromTime(video.currentTime); if (n !== S.frame) onFrame(n); else { drawPreview(); } } }, 60);
   });
-  video.addEventListener("play", () => { bPlay.textContent = "Pause"; if (S.mode === "exact") setMode("outline"); });
-  video.addEventListener("pause", () => { bPlay.textContent = "Play"; scheduleExact(); });
+  video.addEventListener("play", () => { bPlay.textContent = "Pause"; if (S.mode === "exact") setMode("outline"); renderOverlay(); });
+  video.addEventListener("pause", () => { bPlay.textContent = "Play"; scheduleExact(); renderOverlay(); });
   function togglePlay() { if (S.rendered) { video.paused ? video.play() : video.pause(); return; } video.paused ? video.play() : video.pause(); }
   const updFrameUI = () => {
     frameIn.value = S.frame; tcEl.textContent = fmtTC(S.frame / S.F);
@@ -209,7 +209,7 @@ export async function mount(root, { args }) {
   function renderOverlay() {
     if (!S.plan) return;
     const s = scale(), n = S.frame;
-    const prev = S.mode === "preview", ex = S.mode === "exact";
+    const prev = S.mode === "preview", ex = S.mode === "exact", playing = !video.paused && !video.ended;
     overlay.classList.toggle("preview", prev); overlay.classList.toggle("exactm", ex);
     overlay.classList.toggle("drawing", S.tool === "brush");
     const live = new Set();
@@ -224,11 +224,13 @@ export async function mount(root, { args }) {
       e.box.style.display = "block"; e.vis = true;
       e.box.style.left = r[0] * s + "px"; e.box.style.top = r[1] * s + "px";
       e.box.style.width = (r[2] - r[0]) * s + "px"; e.box.style.height = (r[3] - r[1]) * s + "px";
-      const k = keyAt(o, n);
+      // Box kind (◆ keyframe: solid, thicker / ~ interpolated, held, scene-warped: dashed) is editing detail. During
+      // playback detector keys land every few frames, so it would toggle several times a second; show it only paused.
+      const k = playing ? null : keyAt(o, n);
       const cl = ["box"]; if (!o.enabled) cl.push("off"); if (isSel) cl.push("sel"); if (S.primary === o.id) cl.push("pri");
-      cl.push("k-" + (k ? "key" : r[4])); if (ex) cl.push("faint");
+      if (!playing) cl.push("k-" + (k ? "key" : r[4])); if (ex) cl.push("faint");
       e.box.className = cl.join(" ");
-      e.lab.textContent = `${o.label || o.id}${o.enabled ? "" : " (NOT REDACTED)"}${k ? " ◆" : r[4] === "interp" ? " ~" : ""}`;
+      e.lab.textContent = `${o.label || o.id}${o.enabled ? "" : " (NOT REDACTED)"}${playing ? "" : k ? " ◆" : r[4] === "interp" ? " ~" : ""}`;
       const m = o.enabled && S.layers.dilated && !ex ? curMat(o, n) : null;
       if (m) {
         e.dil.style.display = "block";
