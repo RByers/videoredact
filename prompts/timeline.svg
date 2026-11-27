@@ -1,0 +1,159 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="568" viewBox="0 0 880 568" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11">
+<style>text{fill:#1f2328}.muted{fill:#656d76}.grid{stroke:#d0d7de}.band{fill:#f6f8fa}@media (prefers-color-scheme: dark){text{fill:#e6edf3}.muted{fill:#9198a1}.grid{stroke:#3d444d}.band{fill:#151b23}}</style>
+<text x="230" y="14" font-weight="600">Busy time only: 8.8 h, with idle stretches cut out</text>
+<line class="grid" x1="230.0" x2="230.0" y1="40" y2="522" stroke-dasharray="2 3"/>
+<text class="muted" x="232.0" y="37">Nov 21 10:18</text>
+<line class="grid" x1="786.4" x2="786.4" y1="40" y2="522" stroke-dasharray="2 3"/>
+<text class="muted" x="788.4" y="37">Nov 27 08:58</text>
+<line class="grid" x1="542.7" x2="542.7" y1="40" y2="522" stroke-dasharray="2 3"/>
+<text class="muted" x="544.7" y="37">16:34</text>
+<line class="grid" x1="647.1" x2="647.1" y1="40" y2="522" stroke-dasharray="2 3"/>
+<text class="muted" x="649.1" y="37">20:35</text>
+<line class="grid" x1="570.4" x2="570.4" y1="40" y2="522" stroke-dasharray="2 3"/>
+<line class="grid" x1="339.5" x2="339.5" y1="40" y2="522" stroke-dasharray="2 3"/>
+<text class="muted" x="341.5" y="37">12:19</text>
+<text x="4" y="56.5"><tspan class="muted">01</tspan> Video redaction tool</text>
+<rect x="230.0" y="48" width="6.1" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="236.1" y="48" width="4.4" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="240.5" y="48" width="84.1" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="324.7" y="48" width="4.2" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="328.9" y="48" width="10.1" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="339.0" y="48" width="2.0" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="339.5" y="48" width="39.2" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="378.7" y="48" width="123.5" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="502.3" y="48" width="21.0" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="523.3" y="48" width="8.8" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="532.1" y="48" width="2.0" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="533.5" y="48" width="2.0" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect x="534.5" y="48" width="3.4" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
+<rect class="band" x="0" y="60" width="880" height="14"/>
+<text x="4" y="70.5"><tspan class="muted">02</tspan> First manual test</text>
+<rect x="537.9" y="62" width="2.0" height="10" rx="1.5" fill="#8b5cf6"><title>02 First manual test</title></rect>
+<text x="4" y="84.5"><tspan class="muted">03</tspan> Server shutdown graceful handling</text>
+<rect x="538.1" y="76" width="4.6" height="10" rx="1.5" fill="#e5484d"><title>03 Server shutdown graceful handling</title></rect>
+<rect class="band" x="0" y="88" width="880" height="14"/>
+<text x="4" y="98.5"><tspan class="muted">04</tspan> Review tool improvements and ques…</text>
+<rect x="542.7" y="90" width="4.8" height="10" rx="1.5" fill="#2f9e44"><title>04 Review tool improvements and questions</title></rect>
+<rect x="548.2" y="90" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>04 Review tool improvements and questions</title></rect>
+<rect x="549.7" y="90" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>04 Review tool improvements and questions</title></rect>
+<text x="4" y="112.5"><tspan class="muted">05</tspan> Region buffer growth/shrinkage bug</text>
+<rect x="547.5" y="104" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>05 Region buffer growth/shrinkage bug</title></rect>
+<rect x="549.3" y="104" width="5.2" height="10" rx="1.5" fill="#e5484d"><title>05 Region buffer growth/shrinkage bug</title></rect>
+<rect x="556.5" y="104" width="11.8" height="10" rx="1.5" fill="#e5484d"><title>05 Region buffer growth/shrinkage bug</title></rect>
+<rect x="575.3" y="104" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>05 Region buffer growth/shrinkage bug</title></rect>
+<rect class="band" x="0" y="116" width="880" height="14"/>
+<text x="4" y="126.5"><tspan class="muted">06</tspan> Video player for batch view</text>
+<rect x="552.0" y="118" width="4.5" height="10" rx="1.5" fill="#2f9e44"><title>06 Video player for batch view</title></rect>
+<rect x="558.4" y="118" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>06 Video player for batch view</title></rect>
+<rect x="570.5" y="118" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>06 Video player for batch view</title></rect>
+<rect x="573.9" y="118" width="4.5" height="10" rx="1.5" fill="#2f9e44"><title>06 Video player for batch view</title></rect>
+<text x="4" y="140.5"><tspan class="muted">07</tspan> Verify fail error meaning</text>
+<rect x="552.8" y="132" width="2.9" height="10" rx="1.5" fill="#e5484d"><title>07 Verify fail error meaning</title></rect>
+<rect x="559.6" y="132" width="4.7" height="10" rx="1.5" fill="#e5484d"><title>07 Verify fail error meaning</title></rect>
+<rect x="566.4" y="132" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>07 Verify fail error meaning</title></rect>
+<rect x="575.8" y="132" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>07 Verify fail error meaning</title></rect>
+<rect class="band" x="0" y="144" width="880" height="14"/>
+<text x="4" y="154.5"><tspan class="muted">08</tspan> Duplicate libavdevice classes err…</text>
+<rect x="557.7" y="146" width="5.1" height="10" rx="1.5" fill="#e5484d"><title>08 Duplicate libavdevice classes error</title></rect>
+<rect x="576.5" y="146" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>08 Duplicate libavdevice classes error</title></rect>
+<text x="4" y="168.5"><tspan class="muted">09</tspan> Unstaged changes on main</text>
+<rect x="561.4" y="160" width="9.0" height="10" rx="1.5" fill="#1c7ed6"><title>09 Unstaged changes on main</title></rect>
+<rect x="570.4" y="160" width="2.0" height="10" rx="1.5" fill="#1c7ed6"><title>09 Unstaged changes on main</title></rect>
+<rect class="band" x="0" y="172" width="880" height="14"/>
+<text x="4" y="182.5"><tspan class="muted">10</tspan> Test performance optimization</text>
+<rect x="571.5" y="174" width="2.0" height="10" rx="1.5" fill="#1c7ed6"><title>10 Test performance optimization</title></rect>
+<text x="4" y="196.5"><tspan class="muted">11</tspan> Test performance optimization</text>
+<rect x="571.7" y="188" width="43.9" height="10" rx="1.5" fill="#1c7ed6"><title>11 Test performance optimization</title></rect>
+<rect x="618.0" y="188" width="2.0" height="10" rx="1.5" fill="#1c7ed6"><title>11 Test performance optimization</title></rect>
+<rect class="band" x="0" y="200" width="880" height="14"/>
+<text x="4" y="210.5"><tspan class="muted">12</tspan> Manual keyframe clears tracking k…</text>
+<rect x="589.3" y="202" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>12 Manual keyframe clears tracking keyframes</title></rect>
+<text x="4" y="224.5"><tspan class="muted">13</tspan> Detect performance optimization f…</text>
+<rect x="593.8" y="216" width="6.1" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="615.6" y="216" width="3.8" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="619.4" y="216" width="17.8" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="637.2" y="216" width="9.9" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="647.1" y="216" width="103.3" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="750.4" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="751.2" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="752.6" y="216" width="2.5" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="755.2" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="755.2" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="755.2" y="216" width="9.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="764.2" y="216" width="5.4" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="769.6" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="769.6" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="771.2" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="771.2" y="216" width="3.5" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="774.8" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="775.4" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="775.7" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="777.3" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="777.4" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="777.8" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="777.8" y="216" width="7.8" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="785.6" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="786.0" y="216" width="2.0" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect x="786.4" y="216" width="19.5" height="10" rx="1.5" fill="#f08c00"><title>13 Detect performance optimization for M1</title></rect>
+<rect class="band" x="0" y="228" width="880" height="14"/>
+<text x="4" y="238.5"><tspan class="muted">14</tspan> Video zoom in queue review</text>
+<rect x="652.9" y="230" width="4.8" height="10" rx="1.5" fill="#2f9e44"><title>14 Video zoom in queue review</title></rect>
+<text x="4" y="252.5"><tspan class="muted">15</tspan> Region label selection sync</text>
+<rect x="653.4" y="244" width="4.0" height="10" rx="1.5" fill="#2f9e44"><title>15 Region label selection sync</title></rect>
+<rect class="band" x="0" y="256" width="880" height="14"/>
+<text x="4" y="266.5"><tspan class="muted">16</tspan> Review pane score filtering</text>
+<rect x="655.1" y="258" width="2.8" height="10" rx="1.5" fill="#2f9e44"><title>16 Review pane score filtering</title></rect>
+<text x="4" y="280.5"><tspan class="muted">17</tspan> Detection sensitivity tuning</text>
+<rect x="656.3" y="272" width="24.2" height="10" rx="1.5" fill="#2f9e44"><title>17 Detection sensitivity tuning</title></rect>
+<rect class="band" x="0" y="284" width="880" height="14"/>
+<text x="4" y="294.5"><tspan class="muted">18</tspan> Review pane performance optimizat…</text>
+<rect x="661.4" y="286" width="34.3" height="10" rx="1.5" fill="#f08c00"><title>18 Review pane performance optimization</title></rect>
+<rect x="805.9" y="286" width="20.2" height="10" rx="1.5" fill="#f08c00"><title>18 Review pane performance optimization</title></rect>
+<text x="4" y="308.5"><tspan class="muted">19</tspan> Batch deletion with cleanup</text>
+<rect x="789.6" y="300" width="8.4" height="10" rx="1.5" fill="#2f9e44"><title>19 Batch deletion with cleanup</title></rect>
+<rect class="band" x="0" y="312" width="880" height="14"/>
+<text x="4" y="322.5"><tspan class="muted">20</tspan> Region annotation flicker</text>
+<rect x="809.8" y="314" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>20 Region annotation flicker</title></rect>
+<text x="4" y="336.5"><tspan class="muted">21</tspan> Cross-view object selection sync</text>
+<rect x="810.5" y="328" width="2.2" height="10" rx="1.5" fill="#2f9e44"><title>21 Cross-view object selection sync</title></rect>
+<rect class="band" x="0" y="340" width="880" height="14"/>
+<text x="4" y="350.5"><tspan class="muted">22</tspan> Overlapping object detection dedu…</text>
+<rect x="814.9" y="342" width="8.7" height="10" rx="1.5" fill="#2f9e44"><title>22 Overlapping object detection deduplication</title></rect>
+<rect x="832.7" y="342" width="4.2" height="10" rx="1.5" fill="#2f9e44"><title>22 Overlapping object detection deduplication</title></rect>
+<rect x="838.8" y="342" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>22 Overlapping object detection deduplication</title></rect>
+<text x="4" y="364.5"><tspan class="muted">23</tspan> Unnecessary keyframes in detector</text>
+<rect x="818.5" y="356" width="27.4" height="10" rx="1.5" fill="#2f9e44"><title>23 Unnecessary keyframes in detector</title></rect>
+<rect class="band" x="0" y="368" width="880" height="14"/>
+<text x="4" y="378.5"><tspan class="muted">24</tspan> Pixelation noise in preview</text>
+<rect x="823.2" y="370" width="7.6" height="10" rx="1.5" fill="#e5484d"><title>24 Pixelation noise in preview</title></rect>
+<text x="4" y="392.5"><tspan class="muted">25</tspan> test_serve_end_to_end flakiness</text>
+<rect x="827.4" y="384" width="17.2" height="10" rx="1.5" fill="#1c7ed6"><title>25 test_serve_end_to_end flakiness</title></rect>
+<rect class="band" x="0" y="396" width="880" height="14"/>
+<text x="4" y="406.5"><tspan class="muted">26</tspan> Pixelation size scaling</text>
+<rect x="834.5" y="398" width="4.1" height="10" rx="1.5" fill="#e5484d"><title>26 Pixelation size scaling</title></rect>
+<text x="4" y="420.5"><tspan class="muted">27</tspan> Object/timeline panel sync with f…</text>
+<rect x="837.5" y="412" width="2.5" height="10" rx="1.5" fill="#e5484d"><title>27 Object/timeline panel sync with filtering</title></rect>
+<rect class="band" x="0" y="424" width="880" height="14"/>
+<text x="4" y="434.5"><tspan class="muted">28</tspan> Object deselection UX</text>
+<rect x="845.9" y="426" width="2.0" height="10" rx="1.5" fill="#2f9e44"><title>28 Object deselection UX</title></rect>
+<text x="4" y="448.5"><tspan class="muted">29</tspan> Head detection default disabled</text>
+<rect x="847.3" y="440" width="5.4" height="10" rx="1.5" fill="#2f9e44"><title>29 Head detection default disabled</title></rect>
+<rect class="band" x="0" y="452" width="880" height="14"/>
+<text x="4" y="462.5"><tspan class="muted">30</tspan> Verification error and demo overr…</text>
+<rect x="850.1" y="454" width="5.7" height="10" rx="1.5" fill="#e5484d"><title>30 Verification error and demo overrides</title></rect>
+<text x="4" y="476.5"><tspan class="muted">31</tspan> Region overlays filtering with ob…</text>
+<rect x="852.0" y="468" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>31 Region overlays filtering with objects</title></rect>
+<rect class="band" x="0" y="480" width="880" height="14"/>
+<text x="4" y="490.5"><tspan class="muted">32</tspan> Serve command completion on Chrom…</text>
+<rect x="855.8" y="482" width="4.3" height="10" rx="1.5" fill="#2f9e44"><title>32 Serve command completion on Chrome exit</title></rect>
+<text x="4" y="504.5"><tspan class="muted">33</tspan> README overview and documentation…</text>
+<rect x="860.1" y="496" width="8.4" height="10" rx="1.5" fill="#1c7ed6"><title>33 README overview and documentation restructure</title></rect>
+<rect class="band" x="0" y="508" width="880" height="14"/>
+<text x="4" y="518.5"><tspan class="muted">34</tspan> Timeline red line offset</text>
+<rect x="868.5" y="510" width="2.0" height="10" rx="1.5" fill="#e5484d"><title>34 Timeline red line offset</title></rect>
+<rect x="230" y="535" width="10" height="10" rx="2" fill="#8b5cf6"/><text x="244" y="544">set up</text>
+<rect x="293.0" y="535" width="10" height="10" rx="2" fill="#e5484d"/><text x="307.0" y="544">bug fix</text>
+<rect x="362.5" y="535" width="10" height="10" rx="2" fill="#2f9e44"/><text x="376.5" y="544">enhancement</text>
+<rect x="458.0" y="535" width="10" height="10" rx="2" fill="#f08c00"/><text x="472.0" y="544">performance</text>
+<rect x="553.5" y="535" width="10" height="10" rx="2" fill="#1c7ed6"/><text x="567.5" y="544">infrastructure</text>
+</svg>
