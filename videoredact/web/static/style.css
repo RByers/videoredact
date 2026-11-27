@@ -155,7 +155,7 @@ input[type=text]:focus, input[type=number]:focus { border-color: var(--acc); }
 .trow .kt { position: absolute; top: 6px; width: 7px; height: 7px; margin-left: -3px; background: #fff; transform: rotate(45deg); border: 1px solid #000; cursor: pointer; z-index: 2; }
 .kt.k-det { background: #bbb; } .kt.k-pad, .kt.k-prop { background: #7a8394; } .kt.k-manual { background: #fff; }
 .trow .im { position: absolute; top: 0; height: 3px; min-width: 3px; } .trow .im.done { opacity: .3; }
-.playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #ff4d6d; pointer-events: none; z-index: 6; margin-left: 10px; }
+.playhead { position: absolute; top: 0; bottom: 0; width: 0; border-left: 2px solid #ff4d6d; pointer-events: none; z-index: 6; }
 
 /* side panel */
 .rside { width: 410px; min-width: 320px; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--bg2); }

@@ -156,7 +156,9 @@ export function buildTimeline(root) {
 
   function movePlayhead() {
     if (S.frame < tl.v0 || S.frame > tl.v1) { const sp = tl.v1 - tl.v0; tl.v0 = clamp(S.frame - sp / 2, 0, Math.max(0, S.N - 1 - sp)); tl.v1 = tl.v0 + sp; render(); return; }
-    playhead.style.left = `calc(var(--lw) + (100% - var(--lw) - var(--sbw, 0px)) * ${pct(S.frame) / 100})`;
+    // measured from the ruler itself (same box the click->frame mapping uses), so .tl-main padding, the label column
+    // and the rows' scrollbar can't skew it; -1px centres the 2px line on the frame
+    playhead.style.left = (ruler.offsetLeft + ruler.clientWidth * pct(S.frame) / 100 - 1) + "px";
   }
   // a new primary selection (from any view: objects list, video, keyboard) scrolls its row into view; a row that is
   // already visible (e.g. the one just clicked here) doesn't move
