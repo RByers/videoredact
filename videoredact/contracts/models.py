@@ -485,6 +485,7 @@ class ExportManifest(_M):
     verify_sha256: str
     tool_version: str
     models: dict[str, str] = Field(default_factory=dict)
+    verify_overridden: bool = False       # exported although verify FAILED (user override)
 
 
 class AuditEntry(_M):

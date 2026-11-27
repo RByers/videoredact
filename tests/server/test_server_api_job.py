@@ -427,7 +427,7 @@ def test_export_gate_and_queueing(fxc, fxw, fake_stages):
     assert r.status_code == 200 and r.json()["stages"]["export"]["state"] == "queued"
     assert r.json()["stages"]["export"]["priority"] == 10 and r.json()["status"] == "verified"   # derive_status order
     assert load_job(JobPaths.for_id(FJ, fxw)).stages["export"].args == {
-        "dest_dir": str(dest.resolve()), "name": "out1", "include_report": True}
+        "dest_dir": str(dest.resolve()), "name": "out1", "include_report": True, "override_verify": False}
     assert fxc.post(f"/api/jobs/{FJ}/export", json=body).status_code == 200          # idempotent while queued
     pipeline.run_worker(fxw, drain=True)
     assert load_job(JobPaths.for_id(FJ, fxw)).stages["export"].state == "done"
@@ -452,6 +452,9 @@ def test_export_gate_blocks_on_failed_report_and_open_p0(fxc, fxw, fake_stages):
     atomic_write_json(job.verify_report, {**rep, "status": "fail"})
     r = fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")})
     assert r.status_code == 409 and "FAIL" in r.json()["detail"]
+    r = fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick"), "override_verify": True})
+    assert r.status_code == 200 and load_job(job).stages["export"].args["override_verify"] is True
+    fxc.post(f"/api/jobs/{FJ}/cancel")
     rep["residuals"] = [{"n": 3, "box": [1.0, 1.0, 9.0, 9.0], "score": 0.9, "covered": 0.1}]
     atomic_write_json(job.verify_report, rep)
     r = fxc.post(f"/api/jobs/{FJ}/export", json={"dest_dir": str(fxw / "stick")})

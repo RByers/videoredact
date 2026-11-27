@@ -89,13 +89,13 @@ def get_verify(jid: str, ctx: Ctx = Depends(get_ctx)):
 
 
 # ------------------------------------------------------------------------------------------------ export
-def gate_problems(job: JobPaths) -> list[str]:
+def gate_problems(job: JobPaths, override_verify: bool = False) -> list[str]:
     """Pre-check with THE export gate (export.check_gate, re-run by the export stage). Only when a current verify
     report exists; otherwise render/verify are queued as dependencies first and the stage itself applies the gate."""
     rep, cur = docs.verify_report(job)
     if rep is None or not cur:
         return []
-    return check_gate(job)
+    return check_gate(job, override_verify)
 
 
 def export_args(ctx: Ctx, job: JobPaths, args: dict) -> dict:
@@ -108,14 +108,15 @@ def export_args(ctx: Ctx, job: JobPaths, args: dict) -> dict:
     name = str(args.get("name", "") or "")
     if name and not NAME_RE.match(name):
         raise ApiError(422, "bad_name", "name: letters, digits, . _ - only")
-    return {"dest_dir": str(dest), "name": name, "include_report": bool(args.get("include_report", False))}
+    return {"dest_dir": str(dest), "name": name, "include_report": bool(args.get("include_report", False)),
+            "override_verify": bool(args.get("override_verify", False))}
 
 
 @router.post("/api/jobs/{jid}/export")
 def export(jid: str, req: ExportRequest, ctx: Ctx = Depends(get_ctx)):
     job = ctx.job(jid)
     args = export_args(ctx, job, req.model_dump())
-    problems = gate_problems(job)
+    problems = gate_problems(job, args["override_verify"])
     if problems:
         raise ApiError(409, "export_gate", "; ".join(problems))
     try:

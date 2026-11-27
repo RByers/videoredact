@@ -56,7 +56,7 @@ export const api = {
   review: id => get(`/api/jobs/${id}/review`),
   visit: (id, item_id, resolution, reason = "") => post(`/api/jobs/${id}/review/visit`, { item_id, ...(resolution ? { resolution } : {}), reason }),
   verify: id => get(`/api/jobs/${id}/verify`, { headers: true }), // -> {data, headers}
-  exportJob: (id, dest_dir, name = "", include_report = false) => post(`/api/jobs/${id}/export`, { dest_dir, name, include_report }),
+  exportJob: (id, dest_dir, name = "", include_report = false, override_verify = false) => post(`/api/jobs/${id}/export`, { dest_dir, name, include_report, override_verify }),
   audit: id => get(`/api/jobs/${id}/audit`),
   proxyUrl: id => `/api/jobs/${id}/proxy.mp4`,
   renderUrl: id => `/api/jobs/${id}/render.mp4`,

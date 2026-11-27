@@ -54,8 +54,9 @@ def safe_name(name: str, default: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ gate
-def check_gate(job: JobPaths) -> list[str]:
-    """Every reason the export gate is closed (empty list = open)."""
+def check_gate(job: JobPaths, override_verify: bool = False) -> list[str]:
+    """Every reason the export gate is closed (empty list = open). override_verify: the user chose to export despite
+    a FAILED verify report (demo escape hatch); every other gate condition still applies."""
     why: list[str] = []
     try:
         doc = load_job(job)
@@ -77,7 +78,7 @@ def check_gate(job: JobPaths) -> list[str]:
         why.append("verify report is not for the current render (render sha mismatch)")
     if rep.plan_sha256 != psha or meta.plan_sha256 != psha:
         why.append("plan changed since render/verify (re-render and verify)")
-    if rep.status == "fail":
+    if rep.status == "fail" and not override_verify:
         bad = [c.id for c in rep.checks if c.status == "fail"]
         why.append(f"verify FAILED ({', '.join(bad)})")
     state = read_model(job.review_state, ReviewState) if job.review_state.exists() else ReviewState()
@@ -195,12 +196,13 @@ def _remove_appledouble(dest_dir: Path, names: list[str]) -> None:
 
 def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
            cancel: CancelToken | None = None, dest_dir: str = "", name: str = "",
-           include_report: bool = False) -> StageResult:
+           include_report: bool = False, override_verify: bool = False) -> StageResult:
     """Gate: verify report PASS for the current plan rev + render sha, no open P0, all P1 visited, source re-hash
     == ingest hash (a `warn` report is accepted: its residuals must be resolved). Copies render/out.mp4 to
     <dest_dir>/<name or redacted_<job id>>.mp4 via a temp name + rename (no xattrs/AppleDouble), fsyncs, re-hashes
     the copy, writes export/manifest.json (+ <name>.verify.json if include_report). Raises StageError (code 3)
-    when the gate fails, code 2 for an unusable destination."""
+    when the gate fails, code 2 for an unusable destination. override_verify=True exports despite a FAILED verify
+    report (recorded in the manifest and the audit log)."""
     log = stage_logger(job, "export")
     if not dest_dir:
         raise StageError("export: no destination directory given", 2)
@@ -212,7 +214,7 @@ def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
         raise StageError("export: refusing to write into the work directory", 2)
     if not os.access(d, os.W_OK):
         raise StageError(f"export: destination is not writable: {d}", 2)
-    why = check_gate(job)
+    why = check_gate(job, override_verify)
     if why:
         log.error("gate closed: %s", why)
         raise StageError("export gate closed: " + "; ".join(why), 3)
@@ -249,8 +251,10 @@ def export(job: JobPaths, settings, progress: ProgressFn = null_progress,
         exported_at=now_iso(), dest_dir=str(d), dest_name=final, output_sha256=sha,
         source_sha256=doc.source.sha256 or _marker_sha(job) or "", plan_rev=meta.plan_rev,
         verify_sha256=sha256_file(job.verify_report), tool_version=_pkg.__version__,
-        models={k: v["sha256"] for k, v in presets.MODELS.items() if k == "yunet"}))
-    audit_append(job, "worker", "export", {"name": final, "sha256": sha, "bytes": size, "report": bool(rep_name)})
+        models={k: v["sha256"] for k, v in presets.MODELS.items() if k == "yunet"},
+        verify_overridden=override_verify and read_model(job.verify_report, VerifyReport).status == "fail"))
+    audit_append(job, "worker", "export", {"name": final, "sha256": sha, "bytes": size, "report": bool(rep_name),
+                                           "override_verify": bool(override_verify)})
     progress(1, 1, "exported")
     log.info("exported %s (%d bytes, sha256 %s)", final, size, sha)
     return StageResult(outputs=["export/manifest.json"], stats={"dest_name": final, "bytes": size, "sha256": sha})

@@ -1,7 +1,7 @@
 // Side panels of the review screen: Objects (risk-sorted, thumbnails, thumbnail sheet), Items (review queue),
 // Edit (inspector + global style/buffer), Output (render / verify / export). Plus the possible-face scan aid.
 import { api, ApiError } from "./api.js";
-import { h, clear, toast, fmtDur, fmtClock, debounce } from "./util.js";
+import { h, clear, toast, fmtDur, fmtClock, debounce, confirmDialog } from "./util.js";
 import { S, on, emit, col, riskOf, visibleObjects, setFilter, scoreOf, scoreFilterOn, selected, primary, objById, keyAt, PRIO_RANK } from "./state.js";
 import { materialise, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
@@ -376,14 +376,15 @@ function outputPane() {
   const done = s => st(s).state === "done";
   const planRev = () => S.plan.rev;
 
-  function gate() {
+  // overrideVerify: leave out the "verify FAILED" reason (the user may export anyway, see exportBlock)
+  function gate(overrideVerify = false) {
     const r = [];
     if (!done("render")) r.push(st("render").state === "stale" ? "Render is out of date: the plan changed after the last render." : "Render has not run yet.");
     else if (!done("verify")) r.push(st("verify").state === "stale" ? "Verify is out of date: render again, then verify." : "Verify has not run yet.");
     else if (!S.verify) r.push("No verify report.");
     else {
       if (!S.verifyCurrent || S.verify.plan_rev !== planRev()) r.push(`The verify report is for plan rev ${S.verify.plan_rev}, the plan is rev ${planRev()}: render + verify again.`);
-      if (S.verify.status === "fail") r.push(`Verify status is FAIL: export is blocked until it passes${S.verify.residuals.length ? " (fix the " + S.verify.residuals.length + " residual(s) below)" : ""}.`);
+      if (S.verify.status === "fail" && !overrideVerify) r.push(`Verify status is FAIL: export is blocked until it passes${S.verify.residuals.length ? " (fix the " + S.verify.residuals.length + " residual(s) below)" : ""}.`);
     }
     const p0 = S.items.filter(i => i.prio === "P0" && !i.resolution).length;
     if (p0) r.push(`${p0} blocking (P0) review item(s) are still open.`);
@@ -487,19 +488,37 @@ function outputPane() {
     const reasons = gate();
     const ex = st("export");
     const destIn = h("input", { type: "text", class: "grow", value: dest, placeholder: "/Volumes/STICK/redacted", oninput: e => { dest = e.target.value; reasonsEl.replaceWith(mkReasons()); } });
-    const mkReasons = () => { const r = gate(); const d = h("div", { class: "gate " + (r.length ? "blocked" : "open") }, r.length ? [h("b", {}, "Export blocked"), h("ul", {}, r.map(x => h("li", {}, x)))] : h("b", {}, "Gate open: render verified for this plan.")); btn.disabled = !!r.length || ["queued", "running"].includes(ex.state); reasonsEl = d; return d; };
-    let reasonsEl; const btn = h("button", { class: "primary big", onclick: doExport }, "Export to destination");
+    const mkReasons = () => {
+      const r = gate(), busyEx = ["queued", "running"].includes(ex.state);
+      // verify FAILED is the only thing in the way: offer the override (everything else still has to hold)
+      const canOverride = r.length > 0 && gate(true).length === 0;
+      const d = h("div", { class: "gate " + (r.length ? "blocked" : "open") }, r.length ? [h("b", {}, "Export blocked"), h("ul", {}, r.map(x => h("li", {}, x)))] : h("b", {}, "Gate open: render verified for this plan."));
+      btn.disabled = !!r.length || busyEx;
+      overrideBtn.hidden = !canOverride; overrideBtn.disabled = busyEx;
+      reasonsEl = d; return d;
+    };
+    let reasonsEl; const btn = h("button", { class: "primary big", onclick: () => doExport(false) }, "Export to destination");
+    const overrideBtn = h("button", { class: "danger", title: "Export although verification failed. The override is recorded in the export manifest and audit log.", onclick: async () => {
+      const bad = (S.verify.checks || []).filter(c => c.status === "fail");
+      const ok = await confirmDialog({
+        title: "Export despite failed verification?", danger: true, confirm: "Export anyway",
+        body: [h("p", {}, `Verification failed: ${bad.map(c => c.id).join(", ")}.`),
+          ...bad.map(c => h("p", { class: "dim small" }, c.detail)),
+          h("p", {}, "The exported video may not be redacted exactly as planned. The override is recorded in the export manifest and audit log.")],
+      });
+      if (ok) doExport(true);
+    } }, "Export anyway (override failed verify)");
     const nm = h("input", { type: "text", class: "grow", value: name, placeholder: "redacted_" + S.jid + " (default; never the source name)", oninput: e => { name = e.target.value; } });
     const box = h("div", { class: "group" }, h("h3", {}, "3. Export"),
       h("div", { class: "row" }, h("label", {}, "Folder"), destIn,
         volumes ? h("select", { onchange: e => { if (e.target.value) { dest = e.target.value.replace(/\/$/, ""); render(); } } }, h("option", { value: "" }, "pick volume..."), volumes.filter(v => v.writable && v.name !== "Work disk").map(v => h("option", { value: v.path }, v.name))) : null),
       h("div", { class: "row" }, h("label", {}, "Name"), nm), h("label", { class: "chk" }, h("input", { type: "checkbox", checked: report, onchange: e => { report = e.target.checked; } }), "also write the verify report next to the video"),
-      mkReasons(), h("div", { class: "row" }, btn),
+      mkReasons(), h("div", { class: "row" }, btn, overrideBtn),
       ex.state === "done" ? h("div", { class: "okbox small" }, `Exported ${ex.args && ex.args.dest_dir ? "to " + ex.args.dest_dir + "/" + (ex.args.name || "") : ""} (${fmtClock(ex.finished)})`) : null);
     return box;
   }
-  async function doExport() {
-    try { await api.exportJob(S.jid, dest.trim(), name.trim(), report); toast("Export queued", "ok", 2500); }
+  async function doExport(overrideVerify) {
+    try { await api.exportJob(S.jid, dest.trim(), name.trim(), report, overrideVerify); toast(overrideVerify ? "Export queued (verify overridden)" : "Export queued", overrideVerify ? "warn" : "ok", 2500); }
     catch (e) { toast(e instanceof ApiError && e.status === 409 ? "Gate: " + (e.detail || "export refused") : "Export failed: " + (e.detail || e.message), "err", 9000); }
   }
   api.volumes().then(v => { volumes = v; const stick = v.find(x => x.removable && x.writable) || v.find(x => x.name === "Local exports (test)" && x.writable); if (stick && !dest) { dest = stick.path.replace(/\/$/, ""); } if (!el.classList.contains("hidden")) render(); }).catch(() => { });

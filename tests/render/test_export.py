@@ -118,6 +118,10 @@ def test_gate_failed_report_and_tampered_source(builder, tmp_path):
     rep["checks"][2]["status"] = "fail"
     job.verify_report.write_text(json.dumps(rep))
     assert any("FAILED" in w for w in E.check_gate(job))
+    assert E.check_gate(job, override_verify=True) == []             # the user's "export anyway"
+    E.export(job, Settings(), dest_dir=str(tmp_path), override_verify=True)
+    assert read_model(job.export_manifest, ExportManifest).verify_overridden
+    assert json.loads(job.audit.read_text().splitlines()[-1])["args"]["override_verify"] is True
     rep["status"], rep["checks"][2]["status"] = "pass", "pass"
     job.verify_report.write_text(json.dumps(rep))
     assert E.check_gate(job) == []
@@ -209,8 +213,8 @@ def test_render_swapped_after_gate_is_not_exported(ready, tmp_path, monkeypatch)
     """TOCTOU: out.mp4 replaced between check_gate and the copy -> copy deleted, IntegrityError."""
     real_gate = E.check_gate
 
-    def gate_then_swap(job):
-        why = real_gate(job)
+    def gate_then_swap(job, *a):
+        why = real_gate(job, *a)
         with open(job.render_out, "r+b") as f:
             f.seek(-100, 2)
             f.write(b"\x00" * 100)

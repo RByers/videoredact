@@ -40,7 +40,8 @@ def _stage(a) -> int:
     from .pipeline import run_stage
     args = {}
     if a.cmd == "export":
-        args = {"dest_dir": a.dest, "name": a.name or "", "include_report": a.report}
+        args = {"dest_dir": a.dest, "name": a.name or "", "include_report": a.report,
+                "override_verify": a.override_verify}
     res = run_stage(_job(a.job), a.cmd, actor="cli", progress=ConsoleProgress(a.cmd), force=getattr(a, "force", False),
                     **args)
     print(json.dumps({"outputs": res.outputs, "stats": res.stats}, indent=1))
@@ -188,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("dest")
     p.add_argument("--name")
     p.add_argument("--report", action="store_true")
+    p.add_argument("--override-verify", action="store_true", help="export even though verify FAILED")
     p.set_defaults(fn=_stage)
     p = sub.add_parser("estimate", help="predict processing time for SRC files")
     p.add_argument("src", nargs="+")

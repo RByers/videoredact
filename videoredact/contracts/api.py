@@ -121,6 +121,7 @@ class ExportRequest(_M):
     dest_dir: str
     name: str = ""                        # default "redacted_<job id>"; never derived from the source name
     include_report: bool = False
+    override_verify: bool = False         # export even though verify FAILED (user override)
 
 
 class VisitRequest(_M):

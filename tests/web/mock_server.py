@@ -629,12 +629,14 @@ class H(BaseHTTPRequestHandler):
                 return self.j({"ok": True})
             if rest == "export":
                 r = st["report"]
-                if not (r and M.report_current(st) and r["status"] == "pass"):
+                ok = r and (r["status"] == "pass" or (r["status"] == "fail" and b.get("override_verify")))
+                if not (ok and M.report_current(st)):
                     return self.err(409, "gate", "verify is not passing / not current for the current plan")
                 dest = b["dest_dir"]
                 v = st["job"]["stages"]["export"]
                 v.update(state="queued", queued_at=now(), priority=10, args={"dest_dir": dest, "name": b.get("name") or "redacted_" + jid,
-                                                                             "include_report": b.get("include_report", False)})
+                                                                             "include_report": b.get("include_report", False),
+                                                                             "override_verify": b.get("override_verify", False)})
                 M.emit_job(st)
                 return self.j(M.summary(st))
         self.err(404, "not_found", p)
