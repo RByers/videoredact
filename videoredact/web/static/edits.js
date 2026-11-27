@@ -76,6 +76,13 @@ export function select(id, { add = false, toggle = false, range = null } = {}) {
   else { S.sel = new Set(id ? [id] : []); S.primary = id || null; }
   emit("sel");
 }
+// a plain click on an object: selects it, or deselects it when it is already the only selection (click again to
+// deselect). Modifier clicks (toggle / range) behave as select(). Returns whether the object ended up selected.
+export function clickSelect(id, opts = {}) {
+  if (!opts.toggle && !opts.range && !opts.add && S.sel.size === 1 && S.sel.has(id)) select(null);
+  else select(id, opts);
+  return S.sel.has(id);
+}
 
 // ---------------------------------------------------------------- simple edits
 export const setEnabled = (ids, enabled) => ids.length === 1 ? sendOps([{ op: "set", id: ids[0], enabled }]) : sendOps([{ op: "bulk_set", ids, enabled }]);

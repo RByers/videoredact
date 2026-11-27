@@ -265,7 +265,7 @@ function objectsPane() {
         deleteBtn(o)));
     r.addEventListener("click", e => {
       const ids = visibleObjects().map(x => x.id);
-      E.select(o.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey && S.primary ? ids.slice(Math.min(ids.indexOf(S.primary), ids.indexOf(o.id)), Math.max(ids.indexOf(S.primary), ids.indexOf(o.id)) + 1) : null });
+      if (!E.clickSelect(o.id, { toggle: e.metaKey || e.ctrlKey, range: e.shiftKey && S.primary ? ids.slice(Math.min(ids.indexOf(S.primary), ids.indexOf(o.id)), Math.max(ids.indexOf(S.primary), ids.indexOf(o.id)) + 1) : null })) return;
       if (S.frame < a || S.frame > b) S.seekFrame(a);
     });
     return r;
@@ -305,7 +305,7 @@ function editPane() {
     if (n > 1) el.append(h("div", { class: "group" }, h("h3", {}, `${n} objects selected`),
       h("div", { class: "row" }, h("button", { onclick: () => E.setEnabled([...S.sel], true) }, "Redact"), h("button", { onclick: () => E.setEnabled([...S.sel], false) }, "Don't redact"),
         h("label", {}, "Style"), styleSel(null, st => E.setStyle([...S.sel], st)))));
-    if (o) el.append(inspector(o)); else if (n === 0) el.append(h("p", { class: "dim" }, "Select an object (click its box, row or timeline bar) to edit it. Press B to draw a region."));
+    if (o) el.append(inspector(o)); else if (n === 0) el.append(h("p", { class: "dim" }, "Select an object (click its box, row or timeline bar) to edit it; click it again or press Esc to deselect. Press B to draw a region."));
     el.append(globalStyle());
   }
   function styleSel(cur, fn) {

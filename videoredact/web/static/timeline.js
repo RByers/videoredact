@@ -97,10 +97,10 @@ export function buildTimeline(root) {
       for (const k of o.keys) if (k[0] >= tl.v0 && k[0] <= tl.v1) track.append(h("i", { class: "kt k-" + k[5], title: `key ${k[0]} (${k[5]})`, dataset: { n: k[0] }, style: { left: pct(k[0]) + "%" } }));
       for (const it of itemsFor(o.id)) if (it.n1 >= tl.v0 && it.n0 <= tl.v1) track.append(h("i", { class: "im" + (it.resolution ? " done" : ""), title: `${it.prio} ${it.kind}`, style: { left: pct(it.n0) + "%", width: Math.max(0.5, pct(it.n1) - pct(it.n0)) + "%", background: PCOL[it.prio] } }));
       const row = h("div", { class: "trow" + (sel ? " sel" : "") + (S.primary === o.id ? " pri" : ""), dataset: { id: o.id }, style: { top: i * ROWH + "px" } },
-        h("div", { class: "nm" + (o.enabled ? "" : " off"), title: `${o.id} ${o.label || ""} - click: select, double-click: toggle` },
+        h("div", { class: "nm" + (o.enabled ? "" : " off"), title: `${o.id} ${o.label || ""} - click: select (again: deselect), double-click: toggle redaction` },
           h("i", { class: "dot", style: { background: col(o) } }), o.label || o.id),
         track);
-      row.querySelector(".nm").addEventListener("click", ev => { E.select(o.id, { toggle: ev.metaKey || ev.ctrlKey, range: ev.shiftKey && S.primary ? rangeIds(o.id) : null }); const sp = spanOf(o); if (S.frame < sp[0] || S.frame > sp[1]) S.seekFrame(sp[0]); });
+      row.querySelector(".nm").addEventListener("click", ev => { if (ev.detail > 1) return; if (!E.clickSelect(o.id, { toggle: ev.metaKey || ev.ctrlKey, range: ev.shiftKey && S.primary ? rangeIds(o.id) : null })) return; const sp = spanOf(o); if (S.frame < sp[0] || S.frame > sp[1]) S.seekFrame(sp[0]); });
       row.querySelector(".nm").addEventListener("dblclick", () => E.setEnabled([o.id], !o.enabled));
       track.addEventListener("pointerdown", e => {
         if (e.button !== 0) return; // right button: context menu

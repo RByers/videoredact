@@ -198,7 +198,7 @@ export async function mount(root, { args }) {
       if (ev.button !== 0 || S.tool === "brush" || S.rendered) return;
       ev.stopPropagation(); ev.preventDefault();
       video.pause();
-      if (ev.shiftKey || ev.metaKey || ev.ctrlKey) E.select(o.id, { toggle: true }); else E.select(o.id);
+      E.clickSelect(o.id, { toggle: ev.shiftKey || ev.metaKey || ev.ctrlKey });
       if (S.sel.has(o.id)) S.revealObject?.(o.id);
     });
     overlay.append(dil, box);
