@@ -158,9 +158,20 @@ export function buildTimeline(root) {
     if (S.frame < tl.v0 || S.frame > tl.v1) { const sp = tl.v1 - tl.v0; tl.v0 = clamp(S.frame - sp / 2, 0, Math.max(0, S.N - 1 - sp)); tl.v1 = tl.v0 + sp; render(); return; }
     playhead.style.left = `calc(var(--lw) + (100% - var(--lw) - var(--sbw, 0px)) * ${pct(S.frame) / 100})`;
   }
+  // a new primary selection (from any view: objects list, video, keyboard) scrolls its row into view; a row that is
+  // already visible (e.g. the one just clicked here) doesn't move
+  let shownPri = null;
+  function revealPrimary() {
+    const pri = S.primary; if (pri === shownPri) return;
+    shownPri = pri;
+    const i = pri ? list.findIndex(o => o.id === pri) : -1; if (i < 0) return;
+    const top = i * ROWH, hh = rows.clientHeight;
+    if (top < rows.scrollTop) rows.scrollTop = top;
+    else if (top + ROWH > rows.scrollTop + hh) rows.scrollTop = top + ROWH - hh;
+  }
   rows.addEventListener("scroll", debounce(renderRows, 16));
   on("frame", movePlayhead);
-  on("plan", render); on("plan-soft", render); on("sel", () => { renderRows(); }); on("view", render); on("items", render);
+  on("plan", render); on("plan-soft", render); on("sel", () => { list = visibleObjects(); revealPrimary(); renderRows(); }); on("view", render); on("items", render);
   const ro = new ResizeObserver(() => { main.style.setProperty("--sbw", (rows.offsetWidth - rows.clientWidth) + "px"); render(); });
   ro.observe(rows);
   render();

@@ -34,7 +34,14 @@ export function buildSide(root) {
   };
   on("plan", () => { refreshBadges(); panes[cur].render(); recomputeCoverage(); });
   on("plan-soft", () => { panes[cur].render(); });
-  on("sel", () => { if (cur === "objects" || cur === "edit") panes[cur].render(); });
+  // a new primary selection (from the timeline, video, keyboard) scrolls the objects list to it; a row that is already
+  // visible (e.g. the one just clicked in the list) doesn't move
+  let shownPri = null;
+  on("sel", () => {
+    if (cur === "objects" || cur === "edit") panes[cur].render();
+    if (S.primary !== shownPri && cur === "objects" && S.primary) panes.objects.reveal(S.primary);
+    shownPri = S.primary;
+  });
   on("items", () => { refreshBadges(); if (cur === "items" || cur === "objects") panes[cur].render(); });
   on("job", () => { if (cur === "output") panes.output.render(); });
   on("progress", () => { if (cur === "output") panes.output.progress(); });
@@ -226,7 +233,7 @@ function objectsPane() {
   }
   const isLow = o => o.enabled && riskOf(o) >= 400;
   function reveal(id) {
-    const o = objById(id); if (!o) return;
+    const o = objById(id); if (!o || !visibleObjects().includes(o)) return;
     const key = isLow(o) ? "low" : "c:" + o.cls;
     if (collapsed[key]) { collapsed[key] = false; render(); }
     const row = [...list.querySelectorAll("[data-id]")].find(r => r.dataset.id === id);
