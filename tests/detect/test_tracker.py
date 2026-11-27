@@ -109,6 +109,100 @@ def test_compact_keeps_gaps_and_tolerance():
     assert 7 in [k[0] for k in compact(wobble, 0.02)]
 
 
+FACE_BUF = {**presets.GEOMETRY["face"], "scale": 1.0}
+
+
+def _covered_with_spare(objs, frames, spare=0.5):
+    """Every detection lies inside its object's interpolated box grown by (1 - spare) of the face buffer."""
+    from videoredact.common.plan import box_at
+    g = presets.GEOMETRY["face"]
+    for n, ds in frames.items():
+        for b, _ in ds:
+            o = next(o for o in objs if o["keys"][0][0] <= n <= o["keys"][-1][0])
+            x0, y0, x1, y1, _ = box_at({**o, "span": None}, n)
+            w, h = b[2] - b[0], b[3] - b[1]
+            mx = (1 - spare) * max(g["min_margin_px"], g["margin_pct"] * w)
+            my = (1 - spare) * max(g["min_margin_px"], g["margin_pct"] * h)
+            up = (1 - spare) * g["margin_up_pct"] * h
+            e = 1e-6
+            assert x0 - mx - e <= b[0] and y0 - my - up - e <= b[1] and b[2] <= x1 + mx + e and b[3] <= y1 + my + e, \
+                (n, b, (x0, y0, x1, y1))
+
+
+def test_jittery_static_face_needs_few_keys():
+    """Detector jitter well inside the render buffer does not pin a keyframe on every frame."""
+    rng = np.random.default_rng(3)
+    frames = {n: [((200 + rng.normal(0, 2), 100 + rng.normal(0, 2), 260 + rng.normal(0, 2), 170 + rng.normal(0, 2)),
+                   0.9)] for n in range(0, 300)}
+    objs, _ = track_class(frames, 300, FPS, "face", 0.3, None, Camera(), W, H, buffer=FACE_BUF)
+    assert len(objs) == 1
+    dk = [k for k in objs[0]["keys"] if k[5] == "det"]
+    assert len(dk) <= 8, [k[0] for k in dk]                 # ~1 key per 1-2 s of pure jitter
+    assert len(objs[0]["raw"]) == 300                      # uncompacted: every detection (no pads: whole clip)
+    _covered_with_spare(objs, frames)
+    # without the buffer (old 2 % tolerance) the same track needs many keys
+    old, _ = track_class(frames, 300, FPS, "face", 0.3, None, Camera(), W, H)
+    assert len(old[0]["keys"]) > 5 * len(objs[0]["keys"])
+
+
+def test_compaction_spans_detector_cadence_gaps_but_not_long_gaps():
+    frames = {n: [((200.0 + 0.5 * n, 100.0, 260.0 + 0.5 * n, 170.0), 0.9)] for n in range(0, 120, 4)}
+    frames.update({n: [((200.0 + 0.5 * n, 100.0, 260.0 + 0.5 * n, 170.0), 0.9)] for n in range(150, 200, 4)})
+    objs, _ = track_class(frames, 200, FPS, "face", 0.3, None, Camera(), W, H, buffer=FACE_BUF)
+    assert len(objs) == 1
+    ns = [k[0] for k in objs[0]["keys"] if k[5] == "det"]
+    assert ns == [0, 116, 150, 198], ns                    # ends of the 34-frame (long) gap are kept
+
+
+def test_alternating_loose_and_tight_boxes_compact():
+    """RTMO-style: the box alternates between tight and loose; the path follows the loose one (never cuts into a
+    detection by more than half the buffer) instead of keying every frame."""
+    frames = {n: [((200.0, 100.0, 260.0, 170.0) if n % 2 else (195.0, 95.0, 265.0, 178.0), 0.9)]
+              for n in range(0, 120)}
+    objs, _ = track_class(frames, 120, FPS, "face", 0.3, None, Camera(), W, H, buffer=FACE_BUF)
+    assert len([k for k in objs[0]["keys"] if k[5] == "det"]) <= 4
+    _covered_with_spare(objs, frames)
+
+
+def test_fast_mover_keeps_keys_so_the_motion_margin_stays_small():
+    frames = {n: [(moving_face(n, 10, 4.0, 100, 40), 0.9)] for n in range(0, 140)}
+    objs, _ = track_class(frames, 140, FPS, "face", 0.3, None, Camera(), W, H, buffer=FACE_BUF)
+    plan = _plan(objs)
+    worst = 0.0
+    for n in range(0, 140):
+        (x0, _, x1, _, _, _), = materialise(plan, n, MotionCtx())
+        worst = max(worst, (x1 - x0) - 40)
+    margin = max(8.0, 0.25 * 40)
+    assert worst <= 2 * margin + 2 * (2 * 0.5 * margin) + 4, worst   # buffer + at most one buffer of motion margin
+    assert len(objs[0]["keys"]) < 140 // 3                        # still far fewer keys than detections
+
+
+def test_compact_is_linear_on_long_static_tracks():
+    import time
+    keys = [[n, 100.0 + (n % 3), 100.0, 160.0, 170.0 - (n % 2), "det", 0.9] for n in range(20000)]
+    t0 = time.perf_counter()
+    out = compact(keys, 0.02, buffer=FACE_BUF, buffer_frac=0.5)
+    assert len(out) == 2 and time.perf_counter() - t0 < 2.0
+
+
+def test_head_absorption_recompacts_the_union():
+    face = {n: [((200.0, 100.0 + 0.2 * n, 240.0, 150.0 + 0.2 * n), 0.9)] for n in range(0, 200)}
+    head = {n: [((190.0, 85.0 + 0.2 * n, 250.0, 155.0 + 0.2 * n) if n % 2 else
+                 (185.0, 80.0 + 0.2 * n, 255.0, 158.0 + 0.2 * n), 0.7)] for n in range(0, 200, 2)}
+    from videoredact.track.tracker import absorb_heads
+    fo, _ = track_class(face, 200, FPS, "face", 0.5, None, Camera(), W, H, buffer=FACE_BUF)
+    ho, _ = track_class(head, 200, FPS, "head", 0.3, None, Camera(), W, H, next_id=[50],
+                        buffer={**presets.GEOMETRY["head"], "scale": 1.0})
+    objs = fo + ho
+    assert absorb_heads(objs) == 1 and len(objs) == 1
+    assert len(objs[0]["keys"]) <= 6, [k[0] for k in objs[0]["keys"]]
+    plan = _plan(objs)
+    for dets in (face, head):
+        for n, ds in dets.items():
+            boxes = [b[:4] for b in materialise(plan, n, MotionCtx())]
+            assert ios_matrix([ds[0][0]], boxes).max() >= 0.99
+
+
 def test_review_items_and_risk():
     objs = [{"id": "t1", "cls": "face", "keys": [[0, 0, 0, 10, 10, "det", 0.9], [50, 0, 0, 10, 10, "det", 0.9]],
              "max_score": 0.9, "n_det": 40, "flags": ["lost_end", "long_gap:10-50"]},

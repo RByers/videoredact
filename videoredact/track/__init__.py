@@ -25,6 +25,12 @@ def _apply_threshold(cls: str, det_meta, settings: Settings) -> float:
     return det_meta.apply_threshold
 
 
+def _buffer(cls: str, settings: Settings) -> dict | None:
+    """The render buffer a class's boxes get (presets.GEOMETRY x margin_scale): keyframe compaction tolerance."""
+    g = presets.GEOMETRY.get(cls)
+    return None if g is None else {**g, "scale": settings.margin_scale}
+
+
 def load_detections(job: JobPaths, meta: DetectMeta) -> dict[str, dict[int, list]]:
     """{cls: {n: [(box, score), ...]}} over every detector in meta (frames it ran on, incl. empty lists)."""
     out: dict[str, dict[int, list]] = {}
@@ -100,12 +106,13 @@ def _flag_heads(objects: list[dict], face_frames: dict[int, list], thr: float) -
         if o["cls"] != "head":
             continue
         hits = tot = 0
-        for k in o["keys"]:
+        for k in o.get("raw") or o["keys"]:
             if k[5] != "det":
                 continue
+            n, box = k[0], k[1:5]
             tot += 1
-            faces = [b for b, s in face_frames.get(k[0], []) if s >= thr]
-            if faces and ios_matrix([k[1:5]], faces).max() >= 0.3:
+            faces = [b for b, s in face_frames.get(n, []) if s >= thr]
+            if faces and ios_matrix([box], faces).max() >= 0.3:
                 hits += 1
         if tot >= 3 and hits < 0.2 * tot:
             o["flags"].append("no_face_head")
@@ -162,7 +169,7 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
     for i, cls in enumerate(sorted(dets)):
         thr = _apply_threshold(cls, by_id[cls], settings)
         o, st = track_class(dets[cls], index.n_frames, fps, cls, thr, cuts, cam, index.width, index.height,
-                            next_id=next_id)
+                            next_id=next_id, buffer=_buffer(cls, settings))
         dropped = len(drop_flickers(o))
         objs += o
         stats[cls] = {**st, "flickers_dropped": dropped, "objects": len(o), "apply_threshold": thr}

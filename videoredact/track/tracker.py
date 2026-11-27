@@ -11,23 +11,26 @@ Chain per class and per shot (never across a cut):
      gaps > long_gap are flagged `long_gap:a-b`
   6. explicit `pad` keys pad_s before/after (extrapolated with the track's velocity, grown with the distance,
      clipped to the shot)
-  7. det-key compaction (drop keys reproduced by interpolation within ~1-2 % of the box size)
+  7. det-key compaction: drop det keys the interpolation between kept keys reproduces to within key_buffer (half)
+     of the class's render buffer, across ordinary detector-cadence gaps (few keys = easy path editing)
 Then over all classes' objects: head absorption into faces and overlapping-object dedup (dedup_overlapping: a
 face/head object that overlaps a more reliable one on most of its frames is merged into it as a box union).
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from ..common.plan import LAG_FRAMES
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 
 DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
-                long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6,
-                min_dets=3, keep_score={"face": 0.7}, overlap_ios=0.5, max_apart_s=0.5)
+                long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, key_buffer=0.5, dup_ios=0.5,
+                dup_frac=0.6, min_dets=3, keep_score={"face": 0.7}, overlap_ios=0.5, max_apart_s=0.5)
 
 
 @dataclass
@@ -252,41 +255,87 @@ def link_fragments(tracks: list[Trk], fps: float, p: dict, cam: Camera) -> tuple
     return [t for t in tracks if t.id not in parent], len(parent)
 
 
-def compact(keys: list[list], tol_frac: float, min_px: float = 1.0) -> list[list]:
-    """Drop det keys whose box is reproduced by linear interpolation between the kept neighbours within
-    max(1 px, tol_frac x box size). Keys adjacent to gaps and non-det keys are always kept."""
+def compact(keys: list[list], tol_frac: float, min_px: float = 1.0, buffer: dict | None = None,
+            buffer_frac: float = 0.0, max_gap: int = 3) -> list[list]:
+    """Drop det keys whose box is reproduced by linear interpolation between the kept neighbours.
+
+    Tolerance per key and box edge: max(min_px, tol_frac x box size), widened with a `buffer` = {margin_pct,
+    margin_up_pct, min_margin_px, scale} (the class geometry the plan materialises with) to a fraction of the margin
+    that is drawn around the box anyway. Inward (the interpolated edge cuts into the detection) up to buffer_frac x
+    the margin on that edge, so a dropped detection stays inside the redacted region with (1 - buffer_frac) of its
+    buffer to spare; outward (the box is merely a bit bigger than the detection) up to twice that, so a detector
+    that alternates between a tight and a loose box (RTMO heads) does not pin a key on every frame. With a buffer,
+    the merged segment's motion margin (CONTRACTS.md §5.2: LAG, peaking mid-way between two det keys) is also held
+    to 2 x the smallest inward tolerance, so a fast mover keeps enough keys that its box does not balloon between
+    them.
+
+    Only det keys are dropped, and only inside runs whose key-to-key gaps are <= max_gap frames (the detector
+    cadence): keys next to a longer gap and non-det keys are always kept. Greedy furthest reach with a running
+    slope interval per coordinate (O(1) per key), so a long static track compacts in linear time."""
     if len(keys) <= 2:
         return keys
-    def fits(i: int, j: int) -> bool:
-        a, b = keys[i], keys[j]
-        for m in range(i + 1, j):
-            k = keys[m]
-            t = (k[0] - a[0]) / (b[0] - a[0])
-            tol = max(min_px, tol_frac * max(k[3] - k[1], k[4] - k[2]))
-            if any(abs(a[c] + t * (b[c] - a[c]) - k[c]) > tol for c in range(1, 5)):
-                return False
-        return True
+    use_buf = buffer is not None and buffer_frac > 0
+
+    def tols(k: list) -> tuple[list[float], list[float]]:
+        """(below, above): how far the line may pass below / above each of x0, y0, x1, y1 of key k."""
+        w, h = k[3] - k[1], k[4] - k[2]
+        base = max(min_px, tol_frac * max(w, h))
+        if not use_buf:
+            return [base] * 4, [base] * 4
+        s = buffer.get("scale", 1.0)
+        mx = max(buffer["min_margin_px"], s * buffer["margin_pct"] * w)
+        my = max(buffer["min_margin_px"], s * buffer["margin_pct"] * h)
+        up = s * buffer.get("margin_up_pct", 0.0) * h
+        inward = [max(base, buffer_frac * m) for m in (mx, my + up, mx, my)]
+        outward = [2.0 * t for t in inward]
+        # x0 / y0 cut in when the line is above the detection, x1 / y1 when it is below
+        return outward[:2] + inward[2:], inward[:2] + outward[2:]
+
+    def lag(a: list, b: list) -> float:
+        d = max(abs((b[1] + b[3]) - (a[1] + a[3])), abs((b[2] + b[4]) - (a[2] + a[4]))) / 2.0
+        return 0.5 * d * min(1.0, 2.0 * LAG_FRAMES / max(1, b[0] - a[0]))
 
     out = [keys[0]]
-    i = 0
-    while i < len(keys) - 1:
+    i, last = 0, len(keys) - 1
+    while i < last:
+        a = keys[i]
         best = i + 1
-        while best + 1 < len(keys) and keys[i + 1][0] - keys[i][0] <= 3:
-            c = best + 1
-            # only drop keys inside a dense run of det keys (cadence gaps <= 3 frames; never across a real gap)
-            if keys[c][0] - keys[c - 1][0] > 3 or keys[c][5] != "det" or keys[c - 1][5] != "det":
+        lo, hi = [-math.inf] * 4, [math.inf] * 4       # feasible slopes (px / frame) of the line from a
+        lag_cap = math.inf
+        for c in range(i + 1, last):
+            k, b = keys[c], keys[c + 1]                  # drop k (an intermediate), extend the segment to b
+            if k[5] != "det" or k[0] - keys[c - 1][0] > max_gap or b[0] - k[0] > max_gap:
                 break
-            if not fits(i, c):
+            dt = k[0] - a[0]
+            below, above = tols(k)
+            for j in range(4):
+                lo[j] = max(lo[j], (k[j + 1] - below[j] - a[j + 1]) / dt)
+                hi[j] = min(hi[j], (k[j + 1] + above[j] - a[j + 1]) / dt)
+            db = b[0] - a[0]
+            if not all(lo[j] <= (b[j + 1] - a[j + 1]) / db <= hi[j] for j in range(4)):
                 break
-            best = c
+            if use_buf:
+                lag_cap = min(lag_cap, 2.0 * min(below[2:] + above[:2]))
+                if lag(a, b) > lag_cap:
+                    break
+            best = c + 1
         out.append(keys[best])
         i = best
     return out
 
 
-def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps: float, p: dict
-                ) -> tuple[list[list], list[str]]:
-    """Track -> sorted keys (det + pad) and flags (long_gap, edge_start, edge_end)."""
+def compact_args(p: dict, fps: float, buffer: dict | None) -> dict:
+    """compact() keyword arguments for a class: tolerance from its render buffer, across detector-cadence gaps up to
+    long_gap (longer gaps are flagged and keep their end keys)."""
+    lg = max(2, int(round(p["long_gap_s"] * fps)))
+    return {"tol_frac": p["compact_tol"], "buffer": buffer, "buffer_frac": p["key_buffer"], "max_gap": max(3, lg)}
+
+
+def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps: float, p: dict,
+                buffer: dict | None = None) -> tuple[list[list], list[str], list[list]]:
+    """Track -> sorted keys (det + pad, compacted), flags (long_gap, edge_start, edge_end) and the uncompacted keys
+    (every detection + pads). buffer: the class's render geometry {margin_pct, margin_up_pct, min_margin_px, scale}
+    (compaction tolerance; None = compact_tol only)."""
     ns = sorted(t.obs)
     keys = [[n, *[round(float(v), 2) for v in t.obs[n][0]], "det", round(float(t.obs[n][1]), 4)] for n in ns]
     flags = []
@@ -294,7 +343,8 @@ def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps:
     for a, b in zip(ns, ns[1:]):
         if b - a > lg:
             flags.append(f"long_gap:{a}-{b}")
-    keys = compact(keys, p["compact_tol"])
+    raw = keys
+    keys = compact(keys, **compact_args(p, fps, buffer))
     # weak objects (never >= hi, mostly sporadic false positives) get half the padding
     pad_s = p["pad_s"] if t.max_score() >= p["hi"] else 0.5 * p["pad_s"]
     pad = max(0, int(round(pad_s * fps)))
@@ -324,10 +374,12 @@ def object_keys(t: Trk, shot: tuple[int, int], width: float, height: float, fps:
         d0 = min(pad, ns[0] - shot[0])
         if d0 > 0:
             keys.insert(0, [ns[0] - d0, *padded(t.obs[ns[0]][0], -_end_velocity(t, False), d0), "pad", 0.0])
+            raw = [keys[0]] + raw
         d1 = min(pad, shot[1] - ns[-1])
         if d1 > 0:
             keys.append([ns[-1] + d1, *padded(t.obs[ns[-1]][0], _end_velocity(t, True), d1), "pad", 0.0])
-    return keys, flags
+            raw = raw + [keys[-1]]
+    return keys, flags, raw
 
 
 def shots(n_frames: int, cuts: Optional[Sequence[int]]) -> list[tuple[int, int]]:
@@ -337,9 +389,11 @@ def shots(n_frames: int, cuts: Optional[Sequence[int]]) -> list[tuple[int, int]]
 
 def track_class(frames: dict[int, list], n_frames: int, fps: float, cls: str, apply_thr: float,
                 cuts: Optional[Sequence[int]], cam: Camera, width: float, height: float, p: dict | None = None,
-                next_id: list[int] | None = None) -> tuple[list[dict], dict]:
+                next_id: list[int] | None = None, buffer: dict | None = None) -> tuple[list[dict], dict]:
     """frames: {n: [(box, score), ...]} (frames the detector ran on). Returns objects
-    [{cls, keys, flags, max_score, n_det, shot, first, last}] and stats."""
+    [{cls, keys, flags, max_score, n_det, shot, first, last, raw, compact}] and stats; raw = the uncompacted keys
+    (every detection; head absorption and flags look at those), compact = the compact() arguments used.
+    buffer: see object_keys."""
     p = {**DEFAULTS, **(p or {})}
     next_id = next_id if next_id is not None else [1]
     objs, st = [], {"raw_tracks": 0, "dup_merges": 0, "links": 0}
@@ -353,9 +407,10 @@ def track_class(frames: dict[int, list], n_frames: int, fps: float, cls: str, ap
         trs, k = link_fragments(trs, fps, p, cam)
         st["links"] += k
         for t in trs:
-            keys, flags = object_keys(t, shot, width, height, fps, p)
+            keys, flags, raw = object_keys(t, shot, width, height, fps, p, buffer)
             objs.append({"cls": cls, "keys": keys, "flags": flags, "max_score": round(t.max_score(), 4),
-                         "n_det": len(t.obs), "shot": shot, "first": min(t.obs), "last": max(t.obs)})
+                         "n_det": len(t.obs), "shot": shot, "first": min(t.obs), "last": max(t.obs),
+                         "raw": raw, "compact": compact_args(p, fps, buffer)})
     return objs, st
 
 
@@ -373,11 +428,11 @@ def drop_flickers(objs: list[dict], p: dict | None = None) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------ head absorption
-def _box_at_keys(keys: list[list], n: int) -> Optional[list[float]]:
-    """Linear interpolation of an object's key boxes at frame n (None outside its span)."""
+def _box_at_keys(keys: list[list], n: int, ns: Optional[Sequence[int]] = None) -> Optional[list[float]]:
+    """Linear interpolation of an object's key boxes at frame n (None outside its span). ns: [k[0] for k in keys]."""
     if n < keys[0][0] or n > keys[-1][0]:
         return None
-    i = int(np.searchsorted([k[0] for k in keys], n, side="right")) - 1
+    i = int(np.searchsorted(ns if ns is not None else [k[0] for k in keys], n, side="right")) - 1
     a = keys[i]
     if a[0] == n or i + 1 >= len(keys):
         return list(a[1:5])
@@ -406,14 +461,15 @@ def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6, 
     faces = [o for o in objs if o["cls"] == "face"]
     absorbed = 0
     for h in [o for o in objs if o["cls"] == "head"]:
-        hdet = [k for k in h["keys"] if k[5] == "det"] or h["keys"]
+        hdet = [k for k in h.get("raw") or h["keys"] if k[5] == "det"] or h["keys"]
         best, best_hits = None, 0
         for f in faces:
             if f["shot"] != h["shot"]:
                 continue
             common = hits = 0
+            fns = [k[0] for k in f["keys"]]
             for k in hdet:
-                fb = _box_at_keys(f["keys"], k[0])
+                fb = _box_at_keys(f["keys"], k[0], fns)
                 if fb is None:
                     continue
                 common += 1
@@ -439,6 +495,8 @@ def _union_into(keep: dict, other: dict) -> None:
     """Merge `other` into `keep` without losing any detection: keys at both key frame sets, each box the union of
     both objects' (interpolated) boxes, so the result covers every frame and pixel either object's detections
     covered (min of linear functions is concave, max convex). Det counts add up, the span and flags are the union.
+    Built from the uncompacted keys (`raw`: every detection of both) when present and then compacted again with
+    keep's tolerance, so the merged path is as sparse as a single track's.
 
     Evidence beats guesses: pad keys (an extrapolated, growing hold before the first / after the last detection) are
     only used where neither object is detected. Where one object's pad overlaps the other's detections the pad is
@@ -446,7 +504,8 @@ def _union_into(keep: dict, other: dict) -> None:
     a box many times the face. Before both objects the earlier-starting object's pre-pad is used, after both the
     later-ending object's post-pad."""
     objs = (keep, other)
-    spans = [_det_span(o["keys"]) for o in objs]
+    keys = [o.get("raw") or o["keys"] for o in objs]
+    spans = [_det_span(k) for k in keys]
     first_start = min(range(2), key=lambda i: spans[i][0])
     last_end = max(range(2), key=lambda i: spans[i][1])
 
@@ -459,17 +518,20 @@ def _union_into(keep: dict, other: dict) -> None:
         if n > max(sp[1] for sp in spans):
             return [last_end]
         return [0, 1]                                  # between the two det spans: bridge with both
-    key_at = [{k[0]: k for k in o["keys"]} for o in objs]
-    by_n: dict[int, list] = {}
-    for n in sorted(set(key_at[0]) | set(key_at[1])):
+    key_at = [{k[0]: k for k in ks} for ks in keys]
+    ns = np.array(sorted(set(key_at[0]) | set(key_at[1])), dtype=float)
+    at = [_boxes_at(ks, ns) for ks in keys]           # NaN outside an object's span
+    union = []
+    for r, n in enumerate(ns.astype(int).tolist()):
         src_i = sources(n)
         src = next((key_at[i][n] for i in src_i if n in key_at[i]), None)
         if src is None:
             continue                                   # a dropped guess of the other object
-        boxes = [b for b in (_box_at_keys(objs[i]["keys"], n) for i in src_i) if b is not None]
+        boxes = [at[i][r] for i in src_i if not np.isnan(at[i][r][0])]
         u = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
-        by_n[n] = [n, *[round(float(v), 2) for v in u], src[5], *src[6:]]
-    keep["keys"] = [by_n[n] for n in sorted(by_n)]
+        union.append([n, *[round(float(v), 2) for v in u], src[5], *src[6:]])
+    keep["raw"] = union
+    keep["keys"] = compact(union, **keep["compact"]) if keep.get("compact") else union
     keep["n_det"] += other["n_det"]
     keep["first"], keep["last"] = min(keep["first"], other["first"]), max(keep["last"], other["last"])
     keep["flags"] = keep["flags"] + [f for f in other["flags"] if f not in keep["flags"]]
@@ -482,7 +544,7 @@ DEDUP_CLASSES = ("face", "head")
 def _reliability(o: dict) -> float:
     """How much evidence an object has: sum of its detection scores (n_det x mean det-key score). A long, confident
     track beats a short or weak one; face and head scores are comparable enough for ranking."""
-    sc = [k[6] for k in o["keys"] if k[5] == "det" and len(k) > 6]
+    sc = [k[6] for k in o.get("raw") or o["keys"] if k[5] == "det" and len(k) > 6]
     return o["n_det"] * (sum(sc) / len(sc) if sc else o.get("max_score", 0.0))
 
 
