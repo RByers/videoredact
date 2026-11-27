@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -86,3 +87,34 @@ def test_serve_end_to_end(work):
     assert p.returncode == 0
     # serve waits for (and reaps) its worker before exiting, so it is already gone
     assert worker_pid and not pid_alive(worker_pid), "worker must stop with the server"
+
+
+
+def _serve_with_browser(work, mode, grace):
+    """serve launching tests/server/fake_browser.py as its "Chrome" (no worker: not what's under test)."""
+    env = {**os.environ, "VIDEOREDACT_WORK": str(work), "VIDEOREDACT_NO_CAFFEINATE": "1", "FAKE_BROWSER": mode,
+           "VIDEOREDACT_VIEWER_GRACE": str(grace),
+           "VIDEOREDACT_BROWSER": shlex.join([sys.executable, str(REPO / "tests" / "server" / "fake_browser.py")])}
+    p = subprocess.Popen([sys.executable, "-m", "videoredact", "serve", "--no-worker", "--port", "0"],
+                         env=env, cwd=REPO, stdout=subprocess.PIPE, text=True)
+    try:
+        out = p.communicate(timeout=30)[0]        # blocks until serve exits by itself
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    assert p.returncode == 0, out
+    return out
+
+
+def test_serve_exits_when_browser_quits(work):
+    # grace far beyond the timeout: only the browser process exiting can end serve in time
+    out = _serve_with_browser(work, "quit", grace=600)
+    assert "browser exited: shutting down" in out
+    assert not (work / "browser").exists(), "per-session profile removed"
+
+
+def test_serve_exits_when_viewer_tab_closed(work):
+    # the fake keeps running after closing its tab (Chrome on macOS); serve exits and quits it
+    out = _serve_with_browser(work, "close_tab", grace=0.1)
+    assert "viewer closed: shutting down" in out

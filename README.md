@@ -31,7 +31,9 @@ scripts/install_deps.sh            # once, online: uv, CPython 3.12, wheels, ffm
 bin/redact serve                   # starts the web app + worker on 127.0.0.1 and opens Chrome with a session token
 ```
 
-`bin/redact serve --port 8730 --no-browser` prints the tokenised URL instead of opening a browser. Environment:
+`serve` ends by itself (stopping the worker; a running stage is re-queued) when you quit the Chrome it opened, or about 10 s after the last app tab is closed. Keep the tab open while a batch runs overnight.
+
+`bin/redact serve --port 8730 --no-browser` prints the tokenised URL instead of opening a browser, and then runs until ^C. Environment:
 - `VIDEOREDACT_ROOT`: where `vendor/`, `models/` and `.venv/` live. Defaults to the checkout.
 - `VIDEOREDACT_WORK`: the work folder. Defaults to `~/RedactWork`. It needs roughly 3x the source size free.
 - `VIDEOREDACT_VOLUMES`: a folder whose subfolders stand in for mounted sticks, for demos and tests. Defaults to `/Volumes`.

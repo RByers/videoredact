@@ -60,9 +60,17 @@ class Ctx:
     reserved_ids: dict[str, int] = field(default_factory=dict)
     bench_thread: Optional[threading.Thread] = None
     shutting_down: threading.Event = field(default_factory=threading.Event)   # set on ^C / SIGTERM: SSE streams end
+    # Open app event streams (/api/events without `for`): one per open viewer tab. serve() exits when it drops to 0.
+    viewers: int = 0
+    viewers_changed: threading.Condition = field(default_factory=threading.Condition)
     bench_state: dict = field(default_factory=lambda: {"running": False, "fraction": 0.0, "msg": "", "done": True})
     follow_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(1))
     preview_lock: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(2))
+
+    def viewer_delta(self, d: int) -> None:
+        with self.viewers_changed:
+            self.viewers += d
+            self.viewers_changed.notify_all()
 
     def _real(self, roots) -> list[Path]:
         out = []

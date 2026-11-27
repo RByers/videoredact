@@ -348,27 +348,35 @@ def collect_events(ctx: Ctx, cur: _Cursor) -> list[bytes]:
 
 @router.get("/api/events")
 async def events(request: Request, ctx: Ctx = Depends(get_ctx), duration: Optional[float] = Query(None, alias="for")):
-    """SSE. Extra query `for=<seconds>` ends the stream after that long (tests, curl)."""
+    """SSE. Extra query `for=<seconds>` ends the stream after that long (tests, curl). A stream without it is an
+    open viewer tab: `ctx.viewers` counts them (serve exits once the last one has gone)."""
     async def gen():
-        cur = _Cursor()
-        t0 = last_ping = time.monotonic()
-        yield b"retry: 3000\n\n"
-        while not ctx.shutting_down.is_set():
-            g = notify.generation()
-            for ev in await run_in_threadpool(collect_events, ctx, cur):
-                yield ev
-            now = time.monotonic()
-            if duration is not None and now - t0 >= duration:
-                return
-            if now - last_ping >= 15:
-                last_ping = now
-                yield b": ping\n\n"
-            if await request.is_disconnected():
-                return
-            # Wake on a change notification (our own writes, and the worker's via its notify pipe; shutdown sends
-            # one too), else re-scan once a second: writes from processes we did not spawn (a CLI worker),
-            # heartbeat ageing, and the 1/s progress rate limit.
-            tick = 1.0 if duration is None else max(0.0, min(1.0, t0 + duration - now))
-            await notify.wait_change_async(g, tick)
+        viewer = duration is None
+        if viewer:
+            ctx.viewer_delta(+1)
+        try:
+            cur = _Cursor()
+            t0 = last_ping = time.monotonic()
+            yield b"retry: 3000\n\n"
+            while not ctx.shutting_down.is_set():
+                g = notify.generation()
+                for ev in await run_in_threadpool(collect_events, ctx, cur):
+                    yield ev
+                now = time.monotonic()
+                if duration is not None and now - t0 >= duration:
+                    return
+                if now - last_ping >= 15:
+                    last_ping = now
+                    yield b": ping\n\n"
+                if await request.is_disconnected():
+                    return
+                # Wake on a change notification (our own writes, and the worker's via its notify pipe; shutdown
+                # sends one too), else re-scan once a second: writes from processes we did not spawn (a CLI
+                # worker), heartbeat ageing, the 1/s progress rate limit, and noticing a closed viewer tab.
+                tick = 1.0 if duration is None else max(0.0, min(1.0, t0 + duration - now))
+                await notify.wait_change_async(g, tick)
+        finally:
+            if viewer:
+                ctx.viewer_delta(-1)
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"X-Accel-Buffering": "no", "Connection": "keep-alive"})

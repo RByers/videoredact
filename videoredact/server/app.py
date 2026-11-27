@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -78,12 +79,21 @@ def create_app(work: Optional[Path] = None, token: Optional[str] = None, dev: bo
 
 
 # ------------------------------------------------------------------------------------------------ serve
+CHROME = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+VIEWER_GRACE = 10.0     # s with no open viewer tab before serve exits (covers a reload / an EventSource reconnect)
+
+
 def _chrome_cmd(url: str, profile: Path) -> Optional[list[str]]:
-    app = Path("/Applications/Google Chrome.app")
-    if sys.platform == "darwin" and app.exists():
-        return ["open", "-na", str(app), "--args", f"--user-data-dir={profile}", "--no-first-run",
-                "--disable-sync", "--no-default-browser-check", url]
-    return None
+    """The browser binary itself, not `open -na`: with its own --user-data-dir it is a separate Chrome process
+    that lives exactly as long as the user's session, so serve can wait on it (and quit it on the way out).
+    $VIDEOREDACT_BROWSER: another Chromium-family browser command line (tests: a fake browser)."""
+    if os.environ.get("VIDEOREDACT_BROWSER"):
+        exe = shlex.split(os.environ["VIDEOREDACT_BROWSER"])
+    elif sys.platform == "darwin" and CHROME.exists():
+        exe = [str(CHROME)]
+    else:
+        return None
+    return [*exe, f"--user-data-dir={profile}", "--no-first-run", "--disable-sync", "--no-default-browser-check", url]
 
 
 def spawn_worker(work: Path, on_exit=None) -> subprocess.Popen:
@@ -160,7 +170,8 @@ class WorkerSupervisor(threading.Thread):
 def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Optional[Path] = None,
           start_worker: bool = True) -> None:
     """Bind 127.0.0.1:<port or random>, print the tokenised URL, optionally launch Chrome with a per-session
-    profile under <work>/browser, start the worker subprocess."""
+    profile under <work>/browser, start the worker subprocess. With open_browser, the session ends (as on SIGTERM)
+    when that browser exits or its last app tab has been closed for VIEWER_GRACE seconds."""
     import uvicorn
     work = Path(work) if work else work_root()
     app = create_app(work, dev=dev)
@@ -174,12 +185,15 @@ def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Opt
     sup = WorkerSupervisor(work) if start_worker else None
     if sup:
         sup.start()
+    browser: Optional[subprocess.Popen] = None
     if open_browser:
         profile = work / "browser" / f"s_{int(time.time())}"
         profile.mkdir(parents=True, exist_ok=True)
         cmd = _chrome_cmd(url, profile)
         if cmd:
-            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # own session: a ^C in serve's terminal reaches serve only, which then quits the browser itself
+            browser = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
         else:
             import webbrowser
             webbrowser.open(url)
@@ -188,8 +202,34 @@ def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Opt
         # Runs on the first ^C / SIGTERM: end SSE streams and start the worker's shutdown in parallel with uvicorn's.
         ctx.shutting_down.set()
         notify.changed()                             # wake SSE streams so they see shutting_down
+        with ctx.viewers_changed:
+            ctx.viewers_changed.notify_all()         # and the viewer watch
         if sup:
             sup.begin_stop()
+
+    def stop_serving(why: str) -> None:
+        """Shut down as on SIGTERM, from a watch thread: the launched browser has exited / its tab was closed."""
+        if ctx.shutting_down.is_set():
+            return
+        print(f"{why}: shutting down", flush=True)
+        on_signal()
+        server.should_exit = True
+
+    def watch_browser() -> None:
+        browser.wait()
+        stop_serving("browser exited")
+
+    def watch_viewers() -> None:
+        """Once a viewer tab has connected, exit when none is left for `grace` seconds."""
+        grace = float(os.environ.get("VIDEOREDACT_VIEWER_GRACE") or VIEWER_GRACE)
+        cv, done = ctx.viewers_changed, ctx.shutting_down.is_set
+        with cv:
+            cv.wait_for(lambda: ctx.viewers > 0 or done())
+            while not done():
+                cv.wait_for(lambda: ctx.viewers == 0 or done())
+                if not cv.wait_for(lambda: ctx.viewers > 0 or done(), grace):
+                    break
+        stop_serving("viewer closed")
 
     class _Server(uvicorn.Server):
         def handle_exit(self, sig, frame) -> None:
@@ -212,9 +252,20 @@ def serve(port: int = 0, open_browser: bool = True, dev: bool = False, work: Opt
                                     timeout_graceful_shutdown=2))
     signal.signal(signal.SIGINT, hurry)
     signal.signal(signal.SIGTERM, hurry)
+    if open_browser:                                 # we own the viewer: closing it ends the session
+        threading.Thread(target=watch_viewers, daemon=True, name="vr-viewers").start()
+        if browser:
+            threading.Thread(target=watch_browser, daemon=True, name="vr-browser").start()
     try:
         server.run(sockets=[sock])
     finally:
+        if browser and browser.poll() is None:      # its profile is deleted below: quit it first
+            browser.terminate()
+            try:
+                browser.wait(5)
+            except subprocess.TimeoutExpired:
+                browser.kill()
+                browser.wait()
         if sup:
             sup.stop()
         shutil.rmtree(work / "browser", ignore_errors=True)
