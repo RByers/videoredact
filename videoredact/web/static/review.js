@@ -2,7 +2,7 @@
 // transport and keyboard flow. Timeline and side panels live in timeline.js / panels.js; edits in edits.js.
 import { api, subscribe } from "./api.js";
 import { $, h, clear, clamp, toast, fmtTC, contextMenu } from "./util.js";
-import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, curMat, col, nextKey, keyAt } from "./state.js";
+import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, curMat, col, nextKey, keyAt, filterOn, passesFilter } from "./state.js";
 import { motionContext, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
 import { buildTimeline } from "./timeline.js";
@@ -213,9 +213,13 @@ export async function mount(root, { args }) {
     overlay.classList.toggle("preview", prev); overlay.classList.toggle("exactm", ex);
     overlay.classList.toggle("drawing", S.tool === "brush");
     const live = new Set();
+    // Boxes follow the object filter (as the objects list / timeline do); selected objects and the one being
+    // dragged stay shown so a region just drawn or picked is never edited blind. The preview still paints all.
+    const filt = filterOn();
     for (let i = 0; i < S.plan.objects.length; i++) {
       const o = S.plan.objects[i], sp = S.spans[i];
       if (n < sp[0] || n > sp[1]) continue;
+      if (filt && !passesFilter(o) && !S.sel.has(o.id) && !(S.drag && S.drag.id === o.id)) continue;
       const r = curRaw(o, n); if (!r) continue;
       live.add(o.id);
       const e = ensureEl(o);

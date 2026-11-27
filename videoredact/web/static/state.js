@@ -71,12 +71,14 @@ export function passesScore(o, f) {
 // The one way to change the object filter. The objects list and the timeline both list visibleObjects() and both
 // re-render on "view", so routing every filter change through here keeps the two panes showing the same objects.
 export function setFilter(patch) { Object.assign(S.filter, patch); emit("view"); }
-export function visibleObjects() {
-  const f = S.filter, t = f.text.trim().toLowerCase();
-  return sortedObjects().filter(o => (f.cls === "all" || o.cls === f.cls) &&
+export const filterOn = (f = S.filter) => f.cls !== "all" || f.state !== "all" || !!f.text.trim() || scoreFilterOn(f);
+export function passesFilter(o, f = S.filter) {
+  const t = f.text.trim().toLowerCase();
+  return (f.cls === "all" || o.cls === f.cls) &&
     (f.state === "all" || (f.state === "on" ? o.enabled : !o.enabled)) && passesScore(o, f) &&
-    (!t || (o.id + " " + (o.label || "") + " " + o.cls).toLowerCase().includes(t)));
+    (!t || (o.id + " " + (o.label || "") + " " + o.cls).toLowerCase().includes(t));
 }
+export function visibleObjects() { return sortedObjects().filter(o => passesFilter(o)); }
 
 // Raw (undilated, editable) box of o at frame n, honouring an in-flight drag. -> [x0,y0,x1,y1,kind,mm] | null
 export function curRaw(o, n) {

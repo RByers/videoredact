@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { S, on, resetState, setPlan, setFilter, visibleObjects, scoreOf, passesScore, scoreFilterOn } from "../../videoredact/web/static/state.js";
+import { S, on, resetState, setPlan, setFilter, visibleObjects, scoreOf, passesScore, scoreFilterOn, filterOn, passesFilter } from "../../videoredact/web/static/state.js";
 
 const K = (n, kind, sc) => [n, 0, 0, 10, 10, kind, sc];
 const det = { origin: "detector", keys: [K(0, "det", 0.31), K(3, "pad", 0), K(5, "det", 0.72), K(8, "prop", 0)] };
@@ -36,4 +36,14 @@ test("every filter change notifies 'view' so the objects list and timeline re-li
     assert.deepEqual(seen, want, JSON.stringify(patch));
   }
   assert.deepEqual(S.filter, { cls: "all", text: "", state: "all", smin: 0, smax: 1 });
+});
+
+test("passesFilter is the per-object predicate behind visibleObjects (the video overlay uses it too)", () => {
+  const o = (id, cls, enabled) => ({ id, cls, enabled, origin: "detector", keys: [K(0, "det", 0.5)] });
+  const f = p => ({ cls: "all", text: "", state: "all", smin: 0, smax: 1, ...p });
+  assert.equal(filterOn(f({})), false);
+  for (const p of [{ cls: "face" }, { text: "x" }, { state: "on" }, { smin: 0.2 }]) assert.equal(filterOn(f(p)), true);
+  assert.ok(passesFilter(o("a1", "face", true), f({ cls: "face", state: "on" })));
+  assert.ok(!passesFilter(o("a1", "face", false), f({ state: "on" })));
+  assert.ok(!passesFilter(o("b2", "plate", true), f({ text: "a1" })));
 });
