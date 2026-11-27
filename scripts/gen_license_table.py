@@ -1,7 +1,7 @@
-"""Regenerate the licence table in README.md from licenses.json (single source; tests/unit/test_readme.py checks sync).
+"""Regenerate the licence table in docs/LICENSES.md from licenses.json (single source; tests/unit/test_readme.py checks sync).
 
-    .venv/bin/python scripts/gen_license_table.py          # rewrite README.md in place
-    .venv/bin/python scripts/gen_license_table.py --check  # exit 1 if README.md is out of date
+    .venv/bin/python scripts/gen_license_table.py          # rewrite docs/LICENSES.md in place
+    .venv/bin/python scripts/gen_license_table.py --check  # exit 1 if docs/LICENSES.md is out of date
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def render(readme: str) -> str:
 
 
 def main() -> int:
-    p = ROOT / "README.md"
+    p = ROOT / "docs" / "LICENSES.md"
     old = p.read_text()
     new = render(old)
     if "--check" in sys.argv:

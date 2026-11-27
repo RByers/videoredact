@@ -1,4 +1,4 @@
-"""Single source for the licence list: licenses.json -> README table and GET /api/licenses."""
+"""Single source for the licence list: licenses.json -> docs/LICENSES.md table and GET /api/licenses."""
 from __future__ import annotations
 
 import json

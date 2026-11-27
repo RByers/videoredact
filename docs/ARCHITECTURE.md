@@ -6,7 +6,7 @@ Status: owner-confirmed design, 2026-11-21 (M0). Requirements: `REQUIREMENTS.md`
 
 > **NON-COMMERCIAL DEMO.** The default face detector (InsightFace SCRFD-10G weights) is licensed for non-commercial
 > research use only, and several models were trained on non-commercial datasets. The bundle ships GPL-3.0 ffmpeg.
-> All licences: `licenses.json` (shown in the README and in the web app's Licences page).
+> All licences: `licenses.json` (shown in `docs/LICENSES.md` and in the web app's Licences page).
 
 ## 1. Principles
 1. **Fail closed.** Leaks are failures; over-redaction is a cost. Uncertain cases are redacted *and* queued for review.
