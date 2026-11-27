@@ -204,7 +204,8 @@ current plan. `export/manifest.json` (`ExportManifest`).
 `Settings` (operator choices, stored in job.json/batch): `detect {enabled}`, `motion {enabled}` (both default
 true; decision 11), `preset fast|balanced|thorough` (default balanced),
 `classes {face:{enabled, head_fallback?}, plate:{enabled}, text:{enabled}}` (defaults: face on, plate/text off),
-`threshold` 0.5, `style pixelate|solid` (pixelate), `block_px` 32, `margin_scale` 1.0, `audio keep|drop` (keep),
+`threshold` 0.5, `style pixelate|solid` (pixelate), `block_px` 32, `margin_scale` 1.0, `merge_overlap` 0.6 (0 = off;
+track merges a face/head object into a more reliable one it overlaps on >= this share of its frames), `audio keep|drop` (keep),
 `quality standard|archival`. Concrete preset passes: `common.presets.PRESETS`; class catalogue (experimental /
 manual-only flags) `CLASS_CATALOG`; head fallback on by default in balanced + thorough (`presets.head_fallback`).
 ETA: `common.eta.estimate_cost(probes, settings, stages, start_at, calibration, factors) → Estimate`;

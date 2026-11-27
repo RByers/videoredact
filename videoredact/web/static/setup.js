@@ -196,7 +196,11 @@ export async function mount(root) {
           h("span", {}, "Also catch heads (turned-away / occluded faces)", h("span", { class: "dim" }, headFb == null ? " - preset default" : ""))),
         h("div", { class: "row" }, h("label", {}, "Face threshold ", h("b", { id: "thrv" }, settings.threshold.toFixed(2))),
           h("input", { type: "range", min: 0.05, max: 0.95, step: 0.05, value: settings.threshold, disabled: dis, class: "grow", oninput: e => { settings.threshold = +e.target.value; $thr(); }, onchange: e => setS("threshold", +e.target.value) }),
-          h("span", { class: "dim" }, "lower = more boxes to review"))),
+          h("span", { class: "dim" }, "lower = more boxes to review")),
+        h("div", { class: "row", title: "When several face/head objects sit on the same person, a weaker one that overlaps a stronger one for at least this share of its time is merged into it (the merged box covers both). Lower merges more; 0 keeps every duplicate." },
+          h("label", {}, "Merge duplicates ", h("b", { id: "mrgv" }, mrgText())),
+          h("input", { type: "range", min: 0, max: 1, step: 0.05, value: settings.merge_overlap ?? 0.6, disabled: dis, class: "grow", oninput: e => { settings.merge_overlap = +e.target.value; $mrg(); }, onchange: e => setS("merge_overlap", +e.target.value) }),
+          h("span", { class: "dim" }, "lower = fewer duplicate objects"))),
       h("div", { class: "group" }, h("h3", {}, "Redaction style"),
         h("div", { class: "row" },
           h("label", { class: "opt inline" + (settings.style === "pixelate" ? " on" : "") }, h("input", { type: "radio", name: "style", checked: settings.style === "pixelate", onchange: () => setS("style", "pixelate") }), "Pixelate"),
@@ -214,6 +218,8 @@ export async function mount(root) {
       hygBad.length ? h("div", { class: "panel warnbox" }, h("b", {}, "Hygiene warnings"), hygBad.map(f => h("div", {}, f.detail || JSON.stringify(f)))) : null);
   }
   const $thr = () => { const e = settingsBox.querySelector("#thrv"); if (e) e.textContent = settings.threshold.toFixed(2); };
+  const mrgText = () => { const v = settings.merge_overlap ?? 0.6; return v > 0 ? Math.round(v * 100) + "% overlap" : "off"; };
+  const $mrg = () => { const e = settingsBox.querySelector("#mrgv"); if (e) e.textContent = mrgText(); };
   const $buf = () => { const e = settingsBox.querySelector("#bufv"); if (e) e.textContent = Math.round(settings.margin_scale * 100) + "%"; };
 
   // ---------------------------------------------------------------- prediction

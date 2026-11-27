@@ -17,6 +17,8 @@ def _settings(a):
     s = Settings(preset=a.preset, style=a.style, audio=a.audio)
     if a.threshold is not None:
         s.threshold = a.threshold
+    if getattr(a, "merge_overlap", None) is not None:
+        s.merge_overlap = a.merge_overlap
     for c in ("plate", "text"):
         s.classes[c] = ClassToggle(enabled=c in (a.classes or "").split(","))
     if a.no_head:
@@ -150,6 +152,9 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--classes", default="", help="extra classes: plate,text (experimental)")
         p.add_argument("--no-head", action="store_true", help="disable RTMO head fallback")
         p.add_argument("--threshold", type=float)
+        p.add_argument("--merge-overlap", type=float,
+                       help="merge a face/head object into a more reliable one it overlaps on >= this share of its "
+                            "frames (default 0.6; lower merges more, 0 = off)")
         p.add_argument("--style", default="pixelate", choices=["pixelate", "solid"])
         p.add_argument("--audio", default="keep", choices=["keep", "drop"])
         p.add_argument("--manual", action="store_true", help="manual-only flow: skip detection and motion")

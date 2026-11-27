@@ -12,6 +12,8 @@ Chain per class and per shot (never across a cut):
   6. explicit `pad` keys pad_s before/after (extrapolated with the track's velocity, grown with the distance,
      clipped to the shot)
   7. det-key compaction (drop keys reproduced by interpolation within ~1-2 % of the box size)
+Then over all classes' objects: head absorption into faces and overlapping-object dedup (dedup_overlapping: a
+face/head object that overlaps a more reliable one on most of its frames is merged into it as a box union).
 """
 from __future__ import annotations
 
@@ -25,7 +27,7 @@ from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 
 DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
                 long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6,
-                min_dets=3, keep_score={"face": 0.7})
+                min_dets=3, keep_score={"face": 0.7}, overlap_ios=0.5)
 
 
 @dataclass
@@ -419,17 +421,101 @@ def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6) 
                 best, best_hits = f, hits
         if best is None:
             continue
-        fk, hk = best["keys"], h["keys"]
-        by_n: dict[int, list] = {}
-        for n in sorted({k[0] for k in fk} | {k[0] for k in hk}):
-            fb, hb = _box_at_keys(fk, n), _box_at_keys(hk, n)
-            src = next((k for k in fk if k[0] == n), None) or next(k for k in hk if k[0] == n)
-            boxes = [b for b in (fb, hb) if b is not None]
-            u = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
-            by_n[n] = [n, *[round(float(v), 2) for v in u], src[5], *src[6:]]
-        best["keys"] = [by_n[n] for n in sorted(by_n)]
-        best["n_det"] += h["n_det"]
-        best["first"], best["last"] = min(best["first"], h["first"]), max(best["last"], h["last"])
+        _union_into(best, h)
         objs.remove(h)
         absorbed += 1
     return absorbed
+
+
+def _union_into(keep: dict, other: dict) -> None:
+    """Merge `other` into `keep` without losing coverage: keys at the union of both key frame sets, each box the
+    union of both objects' (interpolated) boxes, so the result covers every frame and pixel either object covered
+    (min of linear functions is concave, max convex). Det counts add up, the span and flags are the union."""
+    fk, hk = keep["keys"], other["keys"]
+    by_n: dict[int, list] = {}
+    for n in sorted({k[0] for k in fk} | {k[0] for k in hk}):
+        fb, hb = _box_at_keys(fk, n), _box_at_keys(hk, n)
+        src = next((k for k in fk if k[0] == n), None) or next(k for k in hk if k[0] == n)
+        boxes = [b for b in (fb, hb) if b is not None]
+        u = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
+        by_n[n] = [n, *[round(float(v), 2) for v in u], src[5], *src[6:]]
+    keep["keys"] = [by_n[n] for n in sorted(by_n)]
+    keep["n_det"] += other["n_det"]
+    keep["first"], keep["last"] = min(keep["first"], other["first"]), max(keep["last"], other["last"])
+    keep["flags"] = keep["flags"] + [f for f in other["flags"] if f not in keep["flags"]]
+
+
+# ------------------------------------------------------------------------------- overlapping-object dedup
+DEDUP_CLASSES = ("face", "head")
+
+
+def _reliability(o: dict) -> float:
+    """How much evidence an object has: sum of its detection scores (n_det x mean det-key score). A long, confident
+    track beats a short or weak one; face and head scores are comparable enough for ranking."""
+    sc = [k[6] for k in o["keys"] if k[5] == "det" and len(k) > 6]
+    return o["n_det"] * (sum(sc) / len(sc) if sc else o.get("max_score", 0.0))
+
+
+def _boxes_at(keys: list[list], ns: np.ndarray) -> np.ndarray:
+    """(len(ns), 4) linear interpolation of an object's key boxes at frames ns (NaN outside its span)."""
+    kn = np.array([k[0] for k in keys], float)
+    out = np.full((len(ns), 4), np.nan)
+    inside = (ns >= kn[0]) & (ns <= kn[-1])
+    for c in range(4):
+        out[inside, c] = np.interp(ns[inside], kn, [k[1 + c] for k in keys])
+    return out
+
+
+def _ios_rows(a: np.ndarray, b: np.ndarray, max_size_ratio: float = 3.0) -> np.ndarray:
+    """Row-wise intersection over the smaller area of two (N, 4) box arrays; 0 where either is NaN or one box is
+    more than max_size_ratio times the other's size (sqrt of the area ratio): a small head inside a huge, badly
+    interpolated box is another person, not a duplicate."""
+    ix = np.clip(np.minimum(a[:, 2], b[:, 2]) - np.maximum(a[:, 0], b[:, 0]), 0, None)
+    iy = np.clip(np.minimum(a[:, 3], b[:, 3]) - np.maximum(a[:, 1], b[:, 1]), 0, None)
+    area = lambda x: np.clip((x[:, 2] - x[:, 0]) * (x[:, 3] - x[:, 1]), 1e-6, None)
+    lo, hi = np.minimum(area(a), area(b)), np.maximum(area(a), area(b))
+    r = np.where(hi <= max_size_ratio ** 2 * lo, ix * iy / lo, 0.0)
+    return np.nan_to_num(r, nan=0.0)
+
+
+def dedup_overlapping(objs: list[dict], ios: float = 0.5, frac: float = 0.6, max_samples: int = 400) -> int:
+    """Merge objects that redact the same face into the most reliable of them (one object per person).
+
+    Several objects can sit on one face when the tracker splits it into tracks that overlap in time (so fragment
+    linking cannot join them), when a weak second face box rides next to the real one, or when a head fragment is
+    not absorbed by the face. An object W is redundant to a more reliable object S (same shot, face/head classes) if
+    on >= `frac` of the frames between W's first and last detection, S exists and the two boxes overlap with
+    intersection / smaller area >= `ios`. W is merged into the most reliable such S with `_union_into`, so nothing
+    either covered is lost; a face/head pair keeps the class "face" (the larger margin). Weakest objects go first,
+    so a chain of duplicates collapses into its strongest member. `frac` > 1 disables the pass. Returns the number
+    of objects merged away (removed from objs)."""
+    if frac > 1.0:
+        return 0
+    cand = [o for o in objs if o["cls"] in DEDUP_CLASSES]
+    rel = {id(o): _reliability(o) for o in cand}
+    merged = 0
+    for w in sorted(cand, key=lambda o: rel[id(o)]):
+        dk = [k for k in w["keys"] if k[5] == "det"] or w["keys"]
+        n0, n1 = dk[0][0], dk[-1][0]
+        ns = np.unique(np.linspace(n0, n1, min(max_samples, n1 - n0 + 1)).round())
+        wb = _boxes_at(w["keys"], ns)
+        best, best_rel = None, -1.0
+        for s in cand:
+            if s is w or s["shot"] != w["shot"] or rel[id(s)] < rel[id(w)] or (rel[id(s)] == rel[id(w)] and id(s) < id(w)):
+                continue
+            if s["keys"][-1][0] < n0 or s["keys"][0][0] > n1:
+                continue
+            hit = (_ios_rows(wb, _boxes_at(s["keys"], ns)) >= ios).mean()
+            if hit >= frac and rel[id(s)] > best_rel:
+                best, best_rel = s, rel[id(s)]
+        if best is None:
+            continue
+        _union_into(best, w)
+        if w["cls"] == "face":
+            best["cls"] = "face"
+        best["max_score"] = max(best["max_score"], w["max_score"])
+        rel[id(best)] += rel[id(w)]
+        cand.remove(w)
+        objs.remove(w)
+        merged += 1
+    return merged

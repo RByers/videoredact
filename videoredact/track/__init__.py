@@ -14,7 +14,7 @@ from ..contracts.models import (AudioPlan, Box, DetectMeta, IndexDoc, Key, PlanD
                                 TrackObject, TracksDoc, VideoRef)
 from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 from .review import build_review, object_risk
-from .tracker import DEFAULTS, Camera, absorb_heads, drop_flickers, shots, track_class
+from .tracker import DEFAULTS, Camera, absorb_heads, dedup_overlapping, drop_flickers, shots, track_class
 
 LOW_SCORE = {"face": 0.5, "head": 0.45, "plate": 0.4, "text": 0.5}
 
@@ -170,6 +170,7 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
         check_cancel(cancel)
     if "head" in stats:
         stats["head"]["absorbed_into_faces"] = absorb_heads(objs)
+    overlap_merges = dedup_overlapping(objs, DEFAULTS["overlap_ios"], settings.merge_overlap or 2.0)
     face_thr = settings.threshold
     _flag_heads(objs, dets.get("face", {}), face_thr)
     pad = int(round(DEFAULTS["pad_s"] * fps))
@@ -195,15 +196,16 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
     cands = _candidates(dets.get("face", {}), store, 1.01, objs, index.n_frames, fps) if "face" in dets else []
     params = {**DEFAULTS, "cuts": "motion" if motion is not None else "unknown",
               "shots": len(shots(index.n_frames, cuts)), "face_threshold": face_thr, "candidates": cands,
-              "stats": stats}
+              "merge_overlap": settings.merge_overlap,
+              "stats": stats, "overlap_merges": overlap_merges}
     doc = TracksDoc(n_frames=index.n_frames, params=params, objects=out_objs)
     atomic_write_json(job.tracks, doc, indent=None)
     el = time.time() - t0
-    log.info("track: %d objects (%s), %d candidates, cuts=%s, %.1f s", len(out_objs),
-             {c: s["objects"] for c, s in stats.items()}, len(cands), params["cuts"], el)
+    log.info("track: %d objects (%s, %d overlapping merged), %d candidates, cuts=%s, %.1f s", len(out_objs),
+             {c: s["objects"] for c, s in stats.items()}, overlap_merges, len(cands), params["cuts"], el)
     progress(4, 4, "track done")
     return StageResult(outputs=["tracks.json"], stats={"objects": len(out_objs), "candidates": len(cands),
-                                                       "elapsed_s": round(el, 2),
+                                                       "overlap_merges": overlap_merges, "elapsed_s": round(el, 2),
                                                        **{f"objects_{c}": s["objects"] for c, s in stats.items()}})
 
 

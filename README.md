@@ -47,6 +47,7 @@ Session token: the token is printed once, in the single launch URL line, and is 
    - preset: fast / balanced / thorough. **`balanced` is the default and is the right choice for anything with crowds.** `fast` is only for close-up or few-people footage: an audit found it leaves many small or distant faces (and occasionally a medium one at the edge) unredacted in crowd footage.
    - classes
    - threshold
+   - merge duplicates: when one person gets several overlapping face/head objects, the weaker ones are merged into the most reliable one (default: 60 % overlap; lower merges more, 0 turns it off)
    - pixelate or solid
    - keep or drop audio
 

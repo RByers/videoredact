@@ -64,6 +64,9 @@ class Settings(_M):
     style: Style = "pixelate"
     block_px: int = Field(32, ge=4, le=256)
     margin_scale: float = Field(1.0, ge=0.0, le=4.0)  # global "buffer" multiplier on class margins
+    # face/head objects that overlap a more reliable one on >= this share of their life are merged into it
+    # (union of boxes, nothing lost); lower = merge more, 0 = off
+    merge_overlap: float = Field(0.6, ge=0.0, le=1.0)
     audio: Literal["keep", "drop"] = "keep"
     quality: Literal["standard", "archival"] = "standard"   # VideoToolbox vs libx264/libx265
 

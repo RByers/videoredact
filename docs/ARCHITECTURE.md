@@ -148,7 +148,9 @@ identical BGR on sampled frames) but is not used by detect because it buys nothi
 ## 8. Tracking and the leak-prevention chain
 Tracker = PDT Q3 ByteTrack-style port **[M]**: split 0.6/0.3, Hungarian IoU on 1.6× CV predictions, low-score second
 association, **no confirmation**, max age 1 s, duplicate merge, fragment link + gap fill ≤ 1.5 s (longer: bridged,
-flagged `long_gap`), explicit pad keys 0.5 s; never links or interpolates across a shot cut.
+flagged `long_gap`), explicit pad keys 0.5 s; never links or interpolates across a shot cut. Last, overlapping
+face/head objects are deduplicated: one that overlaps a more reliable object (IoS >= 0.5, sizes within 3x) on >= 60 %
+of its frames (`Settings.merge_overlap`) is merged into it as a box union, so one person is one object.
 | Link | Mechanism | Evidence |
 |---|---|---|
 | L1 | Multi-scale + low thresholds; candidates ≥ 0.1 kept for review | PRC **[M]** |
