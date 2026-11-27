@@ -22,6 +22,9 @@ description of what I needed.
 So about three hours of my time produced the app described below. Claude did nearly all of the work: the research,
 design, code, tests and docs, including the files in [docs/](docs/). I set direction and judged the results.
 
+Every prompt I gave, and Claude's replies, are in [prompts/](prompts/README.md): one file per conversation, numbered in
+the order they were started (tool calls and Claude's internal reasoning are left out).
+
 The point isn't that this replaces a commercial product. It shows that a narrow, demanding problem that used to need
 specialist knowledge, a team and months of work can now be solved well enough to be useful, quickly and cheaply, by
 someone who simply knows what they want.
