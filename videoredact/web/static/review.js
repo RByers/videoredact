@@ -3,7 +3,7 @@
 import { api, subscribe } from "./api.js";
 import { $, h, clear, clamp, toast, fmtTC, contextMenu } from "./util.js";
 import { S, emit, on, resetState, setPlan, objById, primary, selected, curRaw, curMat, col, nextKey, keyAt } from "./state.js";
-import { motionContext, cellGrid, spanOf } from "./materialize.js";
+import { motionContext, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
 import { buildTimeline } from "./timeline.js";
 import { clampZoom, stepZoom, wheelFactor, anchorScroll, revealScroll } from "./zoom.js";
@@ -288,11 +288,18 @@ export async function mount(root, { args }) {
     }
     pctx.imageSmoothingEnabled = false;
     for (const m of pix) { // all pixelate boxes first (plan order), then solid wins overlaps - as common.paint
-      const [xs, ys] = cellGrid(m[0], m[1], m[2], m[3], block), nx = xs.length - 1, ny = ys.length - 1;
+      // frame-anchored grid (as common.paint): downscale the grid-aligned rect around the box to one pixel per
+      // cell, upscale it back clipped to the box - cell values do not change when the box wobbles
+      const gx0 = Math.floor(m[0] / block) * block, gy0 = Math.floor(m[1] / block) * block;
+      const nx = Math.ceil(m[2] / block) - gx0 / block, ny = Math.ceil(m[3] / block) - gy0 / block;
+      const gx1 = Math.min(S.W, gx0 + nx * block), gy1 = Math.min(S.H, gy0 + ny * block);
       if (tmp.width !== nx || tmp.height !== ny) { tmp.width = nx; tmp.height = ny; }
       tctx.imageSmoothingEnabled = true; tctx.imageSmoothingQuality = "high";
-      tctx.drawImage(video, m[0] * kx, m[1] * ky, (m[2] - m[0]) * kx, (m[3] - m[1]) * ky, 0, 0, nx, ny);
-      pctx.drawImage(tmp, 0, 0, nx, ny, m[0] * k, m[1] * k, (m[2] - m[0]) * k, (m[3] - m[1]) * k);
+      tctx.drawImage(video, gx0 * kx, gy0 * ky, (gx1 - gx0) * kx, (gy1 - gy0) * ky, 0, 0, nx, ny);
+      pctx.save();
+      pctx.beginPath(); pctx.rect(m[0] * k, m[1] * k, (m[2] - m[0]) * k, (m[3] - m[1]) * k); pctx.clip();
+      pctx.drawImage(tmp, 0, 0, nx, ny, gx0 * k, gy0 * k, (gx1 - gx0) * k, (gy1 - gy0) * k);
+      pctx.restore();
     }
     pctx.fillStyle = "#000";
     for (const m of solid) pctx.fillRect(m[0] * k, m[1] * k, (m[2] - m[0]) * k, (m[3] - m[1]) * k);

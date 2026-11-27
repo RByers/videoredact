@@ -158,11 +158,12 @@ Render, verify (reference) and the server preview call this one function with th
 
 ### 5.3 Redaction paint (`common.paint.paint_planes`) — render, server preview and verify reference
 Input: 4:2:0 planes `[Y, U, V]` (8- or 10-bit), boxes `(x0, y0, x1, y1, style)` in luma-plane pixels (even). Order:
-all `pixelate` boxes (plan order), then all `solid` boxes (solid wins overlaps). **pixelate**: `nx = max(1,
-round(w/B))`, `ny = max(1, round(h/B))`, `B = block_px` (default 32); cell edges `x0 + (i·w)//nx` (same for y);
-each cell = rounded mean of the **source (unpainted)** pixels of the cell; chroma uses the halved box, same nx, ny.
-**solid**: Y = 16 (limited) / 0 (full range), U = V = 128, `<< 2` for 10-bit. `cell_grid()` exposes the grid (verify
-checks each cell is flat and equals the source mean within codec tolerance; the UI preview mirrors it on the proxy).
+all `pixelate` boxes (plan order), then all `solid` boxes (solid wins overlaps). **pixelate**: the grid is anchored
+to the **frame**, not the box: grid lines at multiples of `B = block_px` (default 32) in luma, at `(k·B)//2` in chroma;
+every box pixel = rounded mean of the **source (unpainted)** pixels of the whole grid cell it lies in (clipped to the
+frame). A cell's value is independent of the box, so tracking jitter of a box never re-samples its interior (no
+shimmer) and overlapping pixelate boxes agree. **solid**: Y = 16 (limited) / 0 (full range), U = V = 128, `<< 2`
+for 10-bit. `cell_grid()` gives the painted (flat) cells: box edges + grid lines inside it (verify checks each cell is flat and equals the source mean within codec tolerance; the UI preview mirrors it on the proxy).
 
 ### 5.4 Plan edit ops (`common.plan.apply_ops(plan, ops) → (plan, inverse, changed_ids)`)
 `put {object, at?}` add/replace whole object · `delete {id}` · `set {id, enabled?, style? ("default" clears),

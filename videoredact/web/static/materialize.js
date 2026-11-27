@@ -161,9 +161,9 @@ export function pyRound(x) {
   if (d > 0.5) return f + 1;
   return f % 2 === 0 ? f : f + 1;
 }
-function edges(a0, length, n) { const e = []; for (let i = 0; i <= n; i++) e.push(a0 + Math.floor((i * length) / n)); return e; }
-export function cellGrid(x0, y0, x1, y1, blockPx) { // [xs, ys] luma cell edges
-  const w = x1 - x0, h = y1 - y0;
-  const nx = Math.max(1, pyRound(w / blockPx)), ny = Math.max(1, pyRound(h / blockPx));
-  return [edges(x0, w, nx), edges(y0, h, ny)];
+// pixelation grid is anchored to the frame (multiples of blockPx); a box's painted cells are the box edges plus every
+// grid line strictly inside it
+function gridSeg(a0, a1, b) { const e = [a0]; for (let v = (Math.floor(a0 / b) + 1) * b; v < a1; v += b) e.push(v); e.push(a1); return e; }
+export function cellGrid(x0, y0, x1, y1, blockPx) { // [xs, ys] luma edges of the painted (flat) cells
+  return [gridSeg(x0, x1, blockPx), gridSeg(y0, y1, blockPx)];
 }
