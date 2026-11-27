@@ -164,10 +164,10 @@ def test_schedule_stagger_and_full_set():
 
 
 def test_enabled_detectors_follow_settings():
-    st = Settings()
+    for preset in ("fast", "balanced", "thorough"):              # head fallback is off by default everywhere
+        assert enabled_detectors(Settings(preset=preset)) == ["scrfd10g"]
+    st = Settings.model_validate({"classes": {"face": {"enabled": True, "head_fallback": True}}})
     assert enabled_detectors(st) == ["scrfd10g", "rtmo_head"]
-    st = Settings(preset="fast")
-    assert enabled_detectors(st) == ["scrfd10g"]
     st = Settings.model_validate({"classes": {"face": {"enabled": True, "head_fallback": False},
                                               "plate": {"enabled": True}, "text": {"enabled": False}}})
     assert enabled_detectors(st) == ["scrfd10g", "plate_yolov9t"]

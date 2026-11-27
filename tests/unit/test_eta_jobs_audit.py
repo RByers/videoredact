@@ -15,14 +15,14 @@ P1080 = FileProbe(path="/Volumes/X/a.mp4", ok=True, size=600_000_000, duration_s
 def test_estimate_orders_presets_and_extras():
     t = {p: eta.estimate_cost([P1080], Settings(preset=p)).total_s for p in ("fast", "balanced", "thorough")}
     assert t["fast"] < t["balanced"] < t["thorough"]
-    assert 0.5 * 3600 < t["balanced"] < 1.2 * 3600      # 10 min 1080p30 balanced: ~4 machine-min per video-min (measured)
-    assert 0.9 * 3600 < t["thorough"] < 2 * 3600        # thorough: ~7 machine-min per video-min, fits one night
+    assert 0.25 * 3600 < t["balanced"] < 0.6 * 3600     # 10 min 1080p30 balanced, faces only: ~2 machine-min per video-min
+    assert 0.4 * 3600 < t["thorough"] < 1.0 * 3600      # thorough, faces only: ~3 machine-min per video-min
     s = Settings()
     s.classes["plate"] = ClassToggle(enabled=True)
     assert eta.estimate_cost([P1080], s).total_s > t["balanced"]
     s2 = Settings()
-    s2.classes["face"] = ClassToggle(enabled=True, head_fallback=False)
-    assert eta.estimate_cost([P1080], s2).total_s < t["balanced"]
+    s2.classes["face"] = ClassToggle(enabled=True, head_fallback=True)
+    assert 0.5 * 3600 < eta.estimate_cost([P1080], s2).total_s < 1.2 * 3600   # + head fallback: ~4 machine-min per video-min
 
 
 def test_estimate_finish_time_and_bad_files():

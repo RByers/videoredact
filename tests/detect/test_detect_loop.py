@@ -93,8 +93,13 @@ def _sequential(job, st, resumed_at: int = 0):
     return out
 
 
+def _with_heads():
+    """Balanced with the (off by default) head fallback on, so two detectors run side by side."""
+    return Settings.model_validate({"preset": "balanced", "classes": {"face": {"enabled": True, "head_fallback": True}}})
+
+
 def test_detectors_run_concurrently_and_output_matches_sequential(job, monkeypatch):
-    st = Settings(preset="balanced")
+    st = _with_heads()
     log = _fakes(monkeypatch, delay=0.01)
     det_mod.detect(job, st)
     threads = {d: {t for dd, t, _ in log if dd == d} for d in ("scrfd10g", "rtmo_head")}
@@ -108,7 +113,7 @@ def test_detectors_run_concurrently_and_output_matches_sequential(job, monkeypat
 
 def test_cancel_leaves_the_same_checkpoint_and_resume_matches(job, monkeypatch):
     monkeypatch.setattr(det_mod, "CHUNK_FRAMES", 8)
-    st = Settings(preset="balanced")
+    st = _with_heads()
     _fakes(monkeypatch)
 
     class After:
@@ -132,7 +137,7 @@ def test_cancel_leaves_the_same_checkpoint_and_resume_matches(job, monkeypatch):
 
 
 def test_detector_error_propagates_and_stops_workers(job, monkeypatch):
-    st = Settings(preset="balanced")
+    st = _with_heads()
     _fakes(monkeypatch, fail_at=6)
     before = threading.active_count()
     with pytest.raises(RuntimeError, match="boom"):

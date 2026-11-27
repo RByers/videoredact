@@ -210,7 +210,7 @@ the plan stores it resolved per video as `render.block_px` = `presets.block_px_f
 legacy `block_px` setting is read as px at 1080p), `margin_scale` 1.0, `merge_overlap` 0.6 (0 = off;
 track merges a face/head object into a more reliable one it overlaps on >= this share of its frames), `audio keep|drop` (keep),
 `quality standard|archival`. Concrete preset passes: `common.presets.PRESETS`; class catalogue (experimental /
-manual-only flags) `CLASS_CATALOG`; head fallback on by default in balanced + thorough (`presets.head_fallback`).
+manual-only flags) `CLASS_CATALOG`; head fallback off by default in every preset; the user can turn it on (`presets.head_fallback`).
 ETA: `common.eta.estimate_cost(probes, settings, stages, start_at, calibration, factors) → Estimate`;
 `Calibration` = seconds per display-Mpx-frame per preset and stage + extras (`head_<preset>`, `plate_<preset>`,
 `text`) + per-file overhead + copy bytes/s; written by `bench.calibrate`; history (`record_history`,

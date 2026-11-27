@@ -15,8 +15,8 @@ Primary success metric: zero audit findings. Secondary: operator minutes per min
 Guiding rule (TO preamble, MF §3): leaks are failures, over-redaction is a cost. Every stage fails closed.
 
 In scope v1: macOS arm64 (M1 16 GB reference); the whole pipeline run and managed from a localhost web app **and**
-the CLI (same library); batch queue with overnight unattended processing and time prediction; faces (SCRFD +
-RTMO head fallback) by default, plates and text optional/experimental; manual keyframed regions with follow-scene /
+the CLI (same library); batch queue with overnight unattended processing and time prediction; faces (SCRFD) by default with an optional
+RTMO head fallback (off by default), plates and text optional/experimental; manual keyframed regions with follow-scene /
 follow-object; pixelate (default) / solid styles; audio keep (default) / drop / mute ranges; metadata-clean MP4;
 self-verification; stick deployment. Scale: ~10 min of video per night.
 

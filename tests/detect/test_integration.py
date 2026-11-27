@@ -44,7 +44,7 @@ def test_pipeline_on_real_clip(tmp_path):
     from videoredact.detect import detect
     from videoredact.motion import compute_motion
     from videoredact.track import draft_plan, follow_object, track
-    st = Settings(preset="balanced")
+    st = Settings.model_validate({"preset": "balanced", "classes": {"face": {"enabled": True, "head_fallback": True}}})
     job = job_from_clip(src, tmp_path, seconds=1.0, start=30.0, settings=st)       # 30 frames: enough to track
     compute_motion(job, st)
     r = detect(job, st)

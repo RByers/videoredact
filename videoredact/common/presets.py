@@ -25,27 +25,27 @@ MODELS = {   # id -> file in models/, sha256 (also in scripts/deps.lock), licenc
 # tiles = 640 px tiles 25% overlap, up2 = 320 px tiles upscaled 2x. head = RTMO-m -> keypoint head boxes.
 PRESETS: dict[str, dict] = {
     "fast": {
-        "label": "Fast", "description": "Large/medium faces. No head fallback. ~0.03 s per 1080p frame (~1 machine-min per video-min) [M].",
+        "label": "Fast", "description": "Large/medium faces; head fallback (if on) full frame only. ~0.03 s per 1080p frame (~1 machine-min per video-min) [M].",
         "face": {"full_every": 1, "tiles_every": 3, "up2_every": 0},            # 56 + 497/3
-        "head": {"default_on": False, "full_every": 2, "tiles_every": 0},       # used only if forced on
+        "head": {"default_on": False, "full_every": 2, "tiles_every": 0},       # only if turned on
         "plate": {"full_every": 3, "tiles_every": 3},
         "text": {"every": 15},
         "full_set_motion_px": 16.0,
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "balanced": {
-        "label": "Balanced (default)", "description": "Small faces via tiles + head fallback. ~0.14 s per 1080p frame (~4 machine-min per video-min) [M].",
+        "label": "Balanced (default)", "description": "Small faces via tiles. ~0.05 s per 1080p frame (~2 machine-min per video-min; ~4 with head fallback) [M].",
         "face": {"full_every": 1, "tiles_every": 2, "up2_every": 6},            # 56 + 497/2 + 2x tiles staggered /6 (P13)
-        "head": {"default_on": True, "full_every": 2, "tiles_every": 6},        # 132/2 + 1170/6
+        "head": {"default_on": False, "full_every": 2, "tiles_every": 6},       # 132/2 + 1170/6; only if turned on
         "plate": {"full_every": 1, "tiles_every": 3},
         "text": {"every": 10},
         "full_set_motion_px": 8.0,
         "stagger": True, "skip_static": True, "lanes": 2,
     },
     "thorough": {
-        "label": "Thorough", "description": "Tiny faces (2x tiles), heads on tiles. ~0.22 s per 1080p frame (~7 machine-min per video-min) [M].",
+        "label": "Thorough", "description": "Tiny faces (2x tiles); head fallback (if on) runs on tiles. ~0.09 s per 1080p frame (~3 machine-min per video-min; ~7 with head fallback) [M].",
         "face": {"full_every": 1, "tiles_every": 1, "up2_every": 2},            # 56 + 497 + ~2000/2 (P13)
-        "head": {"default_on": True, "full_every": 1, "tiles_every": 3},        # 132 + 1170/3
+        "head": {"default_on": False, "full_every": 1, "tiles_every": 3},       # 132 + 1170/3; only if turned on
         "plate": {"full_every": 1, "tiles_every": 1},
         "text": {"every": 5},
         "full_set_motion_px": 8.0,
@@ -61,7 +61,7 @@ VALIDATOR = {"model": "yunet", "threshold": 0.2, "full_every": 1, "tiles_every":
 # Classes offered in the settings screen.
 CLASS_CATALOG = [
     {"id": "face", "label": "Faces", "default": True, "experimental": False, "manual_only": False,
-     "route": "SCRFD-10G multi-scale; RTMO-m head boxes as recall fallback (preset dependent)"},
+     "route": "SCRFD-10G multi-scale; RTMO-m head boxes as optional recall fallback (off by default)"},
     {"id": "plate", "label": "Licence plates", "default": False, "experimental": True, "manual_only": False,
      "route": "YOLOv9-t licence-plate ONNX (recall not yet measured)"},
     {"id": "text", "label": "Text / documents", "default": False, "experimental": True, "manual_only": False,
