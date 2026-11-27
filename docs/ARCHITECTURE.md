@@ -150,7 +150,9 @@ Tracker = PDT Q3 ByteTrack-style port **[M]**: split 0.6/0.3, Hungarian IoU on 1
 association, **no confirmation**, max age 1 s, duplicate merge, fragment link + gap fill ≤ 1.5 s (longer: bridged,
 flagged `long_gap`), explicit pad keys 0.5 s; never links or interpolates across a shot cut. Last, overlapping
 face/head objects are deduplicated: one that overlaps a more reliable object (IoS >= 0.5, sizes within 3x) on >= 60 %
-of its frames (`Settings.merge_overlap`) is merged into it as a box union, so one person is one object.
+of its frames (`Settings.merge_overlap`) is merged into it as a box union, so one person is one object. Merge guards
+(head absorption and dedup): two objects clearly apart (IoS < 0.1) for > 0.5 s while both are detected are never
+merged (a tracker identity switch), and a pad guess is never unioned with the other object's detections.
 | Link | Mechanism | Evidence |
 |---|---|---|
 | L1 | Multi-scale + low thresholds; candidates ≥ 0.1 kept for review | PRC **[M]** |

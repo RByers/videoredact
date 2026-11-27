@@ -27,7 +27,7 @@ from ..detect.boxes import iou_matrix, ios_matrix, scale_box
 
 DEFAULTS = dict(hi=0.6, iou_hi=0.25, iou_lo=0.4, match_scale=1.6, max_age_s=1.0, link_gap_s=1.5,
                 long_gap_s=0.4, weak_gap_s=0.4, pad_s=0.5, pad_grow=0.15, compact_tol=0.02, dup_ios=0.5, dup_frac=0.6,
-                min_dets=3, keep_score={"face": 0.7}, overlap_ios=0.5)
+                min_dets=3, keep_score={"face": 0.7}, overlap_ios=0.5, max_apart_s=0.5)
 
 
 @dataclass
@@ -393,14 +393,16 @@ def _contains_frac(inner: Sequence[float], outer: Sequence[float]) -> float:
     return ix * iy / area
 
 
-def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6) -> int:
+def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6, max_apart: int = 15) -> int:
     """Merge RTMO head objects into the face object of the same person (same shot): a head object whose det boxes
     contain (>= 60 % of the face area) the face object's box on >= 60 % of the frames both cover (and >= 3 such
     frames) is absorbed into that face object. The merged object's keys are the union of both key frame sets, each
     box the union of both objects' (interpolated) boxes, so it covers every frame and pixel either object covered
     (the union of two piecewise-linear boxes sampled at all knots of both, then interpolated linearly, contains
-    both: min of linear functions is concave, max convex). Several head fragments can join one face. Returns the
-    number of head objects absorbed (removed from objs)."""
+    both: min of linear functions is concave, max convex). Several head fragments can join one face. A head that is
+    clearly apart from the face (`_apart_run`) for more than max_apart consecutive frames is a tracker identity switch
+    onto someone else and is not absorbed (its union would smear across two people). Returns the number of head
+    objects absorbed (removed from objs)."""
     faces = [o for o in objs if o["cls"] == "face"]
     absorbed = 0
     for h in [o for o in objs if o["cls"] == "head"]:
@@ -417,7 +419,8 @@ def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6) 
                 common += 1
                 if _contains_frac(fb, k[1:5]) >= 0.6:
                     hits += 1
-            if common >= min_common and hits >= min_match * common and hits > best_hits:
+            if common >= min_common and hits >= min_match * common and hits > best_hits \
+                    and _apart_run(f["keys"], h["keys"]) <= max_apart:
                 best, best_hits = f, hits
         if best is None:
             continue
@@ -427,16 +430,43 @@ def absorb_heads(objs: list[dict], min_common: int = 3, min_match: float = 0.6) 
     return absorbed
 
 
+def _det_span(keys: list[list]) -> tuple[int, int]:
+    dk = [k[0] for k in keys if k[5] == "det"] or [k[0] for k in keys]
+    return dk[0], dk[-1]
+
+
 def _union_into(keep: dict, other: dict) -> None:
-    """Merge `other` into `keep` without losing coverage: keys at the union of both key frame sets, each box the
-    union of both objects' (interpolated) boxes, so the result covers every frame and pixel either object covered
-    (min of linear functions is concave, max convex). Det counts add up, the span and flags are the union."""
-    fk, hk = keep["keys"], other["keys"]
+    """Merge `other` into `keep` without losing any detection: keys at both key frame sets, each box the union of
+    both objects' (interpolated) boxes, so the result covers every frame and pixel either object's detections
+    covered (min of linear functions is concave, max convex). Det counts add up, the span and flags are the union.
+
+    Evidence beats guesses: pad keys (an extrapolated, growing hold before the first / after the last detection) are
+    only used where neither object is detected. Where one object's pad overlaps the other's detections the pad is
+    dropped, else a held pad unioned with a fast-moving detected box (camera whip, person walking off) smears into
+    a box many times the face. Before both objects the earlier-starting object's pre-pad is used, after both the
+    later-ending object's post-pad."""
+    objs = (keep, other)
+    spans = [_det_span(o["keys"]) for o in objs]
+    first_start = min(range(2), key=lambda i: spans[i][0])
+    last_end = max(range(2), key=lambda i: spans[i][1])
+
+    def sources(n: int) -> list[int]:
+        inside = [i for i in range(2) if spans[i][0] <= n <= spans[i][1]]
+        if inside:
+            return inside
+        if n < min(sp[0] for sp in spans):
+            return [first_start]
+        if n > max(sp[1] for sp in spans):
+            return [last_end]
+        return [0, 1]                                  # between the two det spans: bridge with both
+    key_at = [{k[0]: k for k in o["keys"]} for o in objs]
     by_n: dict[int, list] = {}
-    for n in sorted({k[0] for k in fk} | {k[0] for k in hk}):
-        fb, hb = _box_at_keys(fk, n), _box_at_keys(hk, n)
-        src = next((k for k in fk if k[0] == n), None) or next(k for k in hk if k[0] == n)
-        boxes = [b for b in (fb, hb) if b is not None]
+    for n in sorted(set(key_at[0]) | set(key_at[1])):
+        src_i = sources(n)
+        src = next((key_at[i][n] for i in src_i if n in key_at[i]), None)
+        if src is None:
+            continue                                   # a dropped guess of the other object
+        boxes = [b for b in (_box_at_keys(objs[i]["keys"], n) for i in src_i) if b is not None]
         u = [min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)]
         by_n[n] = [n, *[round(float(v), 2) for v in u], src[5], *src[6:]]
     keep["keys"] = [by_n[n] for n in sorted(by_n)]
@@ -478,7 +508,25 @@ def _ios_rows(a: np.ndarray, b: np.ndarray, max_size_ratio: float = 3.0) -> np.n
     return np.nan_to_num(r, nan=0.0)
 
 
-def dedup_overlapping(objs: list[dict], ios: float = 0.5, frac: float = 0.6, max_samples: int = 400) -> int:
+def _apart_run(ka: list[list], kb: list[list], apart_ios: float = 0.1) -> int:
+    """Longest run of consecutive frames inside both objects' detection spans on which their (interpolated) boxes
+    are clearly apart (intersection / smaller area < apart_ios). Two objects on one person never are for long; a
+    long run means a track switched onto someone else, and merging them would smear one box across two people."""
+    (a0, a1), (b0, b1) = _det_span(ka), _det_span(kb)
+    n0, n1 = max(a0, b0), min(a1, b1)
+    if n1 < n0:
+        return 0
+    ns = np.arange(n0, n1 + 1, dtype=float)
+    apart = _ios_rows(_boxes_at(ka, ns), _boxes_at(kb, ns), max_size_ratio=np.inf) < apart_ios
+    best = run = 0
+    for x in apart:
+        run = run + 1 if x else 0
+        best = max(best, run)
+    return best
+
+
+def dedup_overlapping(objs: list[dict], ios: float = 0.5, frac: float = 0.6, max_samples: int = 400,
+                      max_apart: int = 15) -> int:
     """Merge objects that redact the same face into the most reliable of them (one object per person).
 
     Several objects can sit on one face when the tracker splits it into tracks that overlap in time (so fragment
@@ -487,7 +535,8 @@ def dedup_overlapping(objs: list[dict], ios: float = 0.5, frac: float = 0.6, max
     on >= `frac` of the frames between W's first and last detection, S exists and the two boxes overlap with
     intersection / smaller area >= `ios`. W is merged into the most reliable such S with `_union_into`, so nothing
     either covered is lost; a face/head pair keeps the class "face" (the larger margin). Weakest objects go first,
-    so a chain of duplicates collapses into its strongest member. `frac` > 1 disables the pass. Returns the number
+    so a chain of duplicates collapses into its strongest member. Never merged: objects clearly apart for more than
+    max_apart consecutive frames (`_apart_run`). `frac` > 1 disables the pass. Returns the number
     of objects merged away (removed from objs)."""
     if frac > 1.0:
         return 0
@@ -506,7 +555,7 @@ def dedup_overlapping(objs: list[dict], ios: float = 0.5, frac: float = 0.6, max
             if s["keys"][-1][0] < n0 or s["keys"][0][0] > n1:
                 continue
             hit = (_ios_rows(wb, _boxes_at(s["keys"], ns)) >= ios).mean()
-            if hit >= frac and rel[id(s)] > best_rel:
+            if hit >= frac and rel[id(s)] > best_rel and _apart_run(w["keys"], s["keys"]) <= max_apart:
                 best, best_rel = s, rel[id(s)]
         if best is None:
             continue

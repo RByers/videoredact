@@ -168,9 +168,11 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
         stats[cls] = {**st, "flickers_dropped": dropped, "objects": len(o), "apply_threshold": thr}
         progress(1 + i / max(1, len(dets)), 4, f"tracked {cls}")
         check_cancel(cancel)
+    max_apart = max(1, int(round(DEFAULTS["max_apart_s"] * fps)))
     if "head" in stats:
-        stats["head"]["absorbed_into_faces"] = absorb_heads(objs)
-    overlap_merges = dedup_overlapping(objs, DEFAULTS["overlap_ios"], settings.merge_overlap or 2.0)
+        stats["head"]["absorbed_into_faces"] = absorb_heads(objs, max_apart=max_apart)
+    overlap_merges = dedup_overlapping(objs, DEFAULTS["overlap_ios"], settings.merge_overlap or 2.0,
+                                       max_apart=max_apart)
     face_thr = settings.threshold
     _flag_heads(objs, dets.get("face", {}), face_thr)
     pad = int(round(DEFAULTS["pad_s"] * fps))
