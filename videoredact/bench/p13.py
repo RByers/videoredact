@@ -106,7 +106,7 @@ def cadence(path: str, clip: str | None = None) -> dict:
                   for n, fr in iter_frames(clip) if n < N)
         motion = analyse_frames(frames, s).model_dump(mode="json")
     ctx = motion_context(motion) if motion else None
-    rp = presets.default_render_params(Settings()).model_dump(mode="json")
+    rp = presets.default_render_params(Settings(), w, h).model_dump(mode="json")
     # reference faces: union of every face view, merged, >= 0.3
     ref = {r["n"]: [x for x in merge_dets([[*b[:4], b[4], "face"] for v in ("full", "tiles", "up2")
                                            for b in r["f_" + v]]) if x[4] >= REF_THR] for r in rows}

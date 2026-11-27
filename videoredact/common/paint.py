@@ -5,7 +5,8 @@ Boxes are integer, even-aligned (x0, y0, x1, y1, style) in luma-plane pixels of 
 common.plan.materialise + display_box_to_planes). Rules:
   1. All "pixelate" boxes first, in the given order, then all "solid" boxes (solid wins overlaps).
   2. pixelate: the mosaic grid is anchored to the FRAME, not to the box: grid lines at multiples of B (luma;
-     B = block_px, default 32) and at (k * B) // 2 in the chroma planes. Every pixel of the box is set to the
+     B = block_px, resolved per video from settings.block_pct) and at (k * B) // 2 in the chroma planes. Every
+     pixel of the box is set to the
      rounded mean of the SOURCE (unpainted) pixels of the whole grid cell it lies in (clipped to the frame), so a
      cell's value does not depend on the box: a box that wobbles by a pixel or two from frame to frame (tracking
      jitter) only changes which cells are painted at its edges, never re-samples the interior (no shimmer), and

@@ -10,7 +10,7 @@ from videoredact.contracts.models import PlanDoc, Settings
 
 
 def make_plan():
-    rp = dump(default_render_params(Settings()))
+    rp = dump(default_render_params(Settings(), 640, 360))
     return {"schema": "videoredact.plan/1", "rev": 0, "video": {"width": 640, "height": 360, "n_frames": 30,
                                                                "fps": [30, 1]},
             "render": rp, "audio": {"mode": "keep", "mute": []}, "source": {},

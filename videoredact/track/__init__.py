@@ -212,7 +212,7 @@ def track(job: JobPaths, settings: Settings, progress: ProgressFn = null_progres
 def draft_plan(job: JobPaths, settings: Settings, progress: ProgressFn = null_progress,
                cancel: CancelToken | None = None, force: bool = False) -> StageResult:
     """tracks.json -> plan.json (PlanDoc rev 0, every object enabled, render params from
-    common.presets.default_render_params(settings), audio.mode from settings) + review.json (risk items).
+    common.presets.default_render_params(settings, w, h), audio.mode from settings) + review.json (risk items).
     Refuses (StageError) to overwrite a plan with rev > 0 unless force=True (then archives it as plan.rev<N>.json).
     If detect/track were skipped (settings.detect.enabled false; no tracks.json) it writes
     common.plan.empty_plan(...) and an empty review.json: the manual-only flow. Detector tracks get follow "none"."""
@@ -243,7 +243,8 @@ def draft_plan(job: JobPaths, settings: Settings, progress: ProgressFn = null_pr
                        flags=o.flags, track=o.id) for o in tracks.objects]
     plan = PlanDoc(rev=0, video=VideoRef(width=index.width, height=index.height, n_frames=index.n_frames,
                                          fps=index.fps),
-                   render=presets.default_render_params(settings), audio=AudioPlan(mode=settings.audio),
+                   render=presets.default_render_params(settings, index.width, index.height),
+                   audio=AudioPlan(mode=settings.audio),
                    objects=objs, source={"tracks": sha256_file(job.tracks), "settings": sha256_json(settings)})
     items = build_review([o.model_dump(mode="json") for o in tracks.objects], index.n_frames, fps, tracks.params)
     atomic_write_json(job.plan, plan, indent=None)

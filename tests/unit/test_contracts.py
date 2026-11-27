@@ -10,11 +10,21 @@ from videoredact.contracts.models import STAGES, Settings, StageState, derive_st
 
 def test_settings_defaults_match_decisions():
     s = Settings()
-    assert s.preset == "balanced" and s.style == "pixelate" and s.block_px == 32 and s.audio == "keep"
+    assert s.preset == "balanced" and s.style == "pixelate" and s.block_pct == 3.0 and s.audio == "keep"
     assert s.classes["face"].enabled and not s.classes["plate"].enabled and not s.classes["text"].enabled
     d = dump(s)
     assert d["schema"] == "videoredact.settings/1" and "schema_" not in d
     assert Settings.model_validate(d) == s
+
+
+def test_block_size_scales_with_resolution_and_legacy_block_px_migrates():
+    from videoredact.common.presets import block_px_for, default_render_params
+    s = Settings()
+    assert [default_render_params(s, w, h).block_px for w, h in
+            ((1280, 720), (1920, 1080), (1080, 1920), (3840, 2160))] == [22, 32, 32, 65]
+    assert block_px_for(0.5, 320, 240) == 4                       # floor
+    assert Settings.model_validate({"block_px": 64}).block_pct == 5.9   # old absolute px read as px at 1080p
+    assert "block_px" not in dump(Settings.model_validate({"block_px": 64, "block_pct": 2.0}))
 
 
 def test_extra_fields_rejected():

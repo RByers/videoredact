@@ -15,7 +15,7 @@ W, H, FPS = 640, 360, 30.0
 
 
 def _plan(objs):
-    rp = presets.default_render_params(Settings()).model_dump(mode="json")
+    rp = presets.default_render_params(Settings(), W, H).model_dump(mode="json")
     return {"rev": 0, "video": {"width": W, "height": H, "n_frames": 200, "fps": [30, 1]}, "render": rp,
             "objects": [{"id": f"t{i}", "cls": o["cls"], "origin": "detector", "enabled": True, "keys": o["keys"],
                          "span": None, "follow": "none"} for i, o in enumerate(objs)]}

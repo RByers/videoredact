@@ -205,7 +205,7 @@ export async function mount(root) {
         h("div", { class: "row" },
           h("label", { class: "opt inline" + (settings.style === "pixelate" ? " on" : "") }, h("input", { type: "radio", name: "style", checked: settings.style === "pixelate", onchange: () => setS("style", "pixelate") }), "Pixelate"),
           h("label", { class: "opt inline" + (settings.style === "solid" ? " on" : "") }, h("input", { type: "radio", name: "style", checked: settings.style === "solid", onchange: () => setS("style", "solid") }), "Solid black"),
-          h("label", {}, "Block size"), h("input", { type: "number", min: 4, max: 256, value: settings.block_px, disabled: settings.style === "solid", class: "num", onchange: e => setS("block_px", Math.max(4, Math.min(256, +e.target.value || 32))) }), h("span", { class: "dim" }, "px")),
+          h("label", { title: "Pixelation cell size as a percentage of the video's shorter side, so it looks the same at any resolution (3% = 32 px at 1080p, 65 px at 4K)" }, "Block size"), h("input", { type: "number", min: 0.5, max: 20, step: 0.5, value: settings.block_pct ?? 3, disabled: settings.style === "solid", class: "num", onchange: e => setS("block_pct", Math.max(0.5, Math.min(20, +e.target.value || 3))) }), h("span", { class: "dim" }, "% of frame")),
         h("div", { class: "row" }, h("label", {}, "Buffer around boxes ", h("b", { id: "bufv" }, Math.round(settings.margin_scale * 100) + "%")),
           h("input", { type: "range", min: 0, max: 3, step: 0.1, value: settings.margin_scale, class: "grow", oninput: e => { settings.margin_scale = +e.target.value; $buf(); }, onchange: e => setS("margin_scale", +e.target.value) }))),
       h("div", { class: "group" }, h("h3", {}, "Audio and output"),

@@ -258,7 +258,7 @@ def make_fixture(work: Path, render: bool = False, manual: bool = False) -> JobP
                                                     "detect/rtmo_head.jsonl.gz"], track=["tracks.json"])
         source = {"tracks": sha256_file(job.tracks), "settings": sha256_json(settings)}
     plan = PlanDoc(video=VideoRef(width=W, height=H, n_frames=N, fps=(FPS, 1)),
-                   render=presets.default_render_params(settings), audio=AudioPlan(mode="keep"), objects=objs,
+                   render=presets.default_render_params(settings, W, H), audio=AudioPlan(mode="keep"), objects=objs,
                    source=source)
     atomic_write_json(job.plan, plan)
     atomic_write_json(job.review, review)

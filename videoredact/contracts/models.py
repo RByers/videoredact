@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 # ---------------------------------------------------------------- shared vocabulary
 StageName = Literal["ingest", "motion", "detect", "track", "plan", "render", "verify", "export"]
@@ -62,13 +62,27 @@ class Settings(_M):
         "text": ClassToggle(enabled=False)})
     threshold: float = Field(0.5, ge=0.05, le=0.95)   # face apply threshold; candidates >= 0.1 are always stored
     style: Style = "pixelate"
-    block_px: int = Field(32, ge=4, le=256)
+    # pixelation cell size, % of the frame's shorter side (resolution-independent: 3% = 32 px at 1080p, 65 at 4K);
+    # resolved to RenderParams.block_px per video by presets.block_px_for
+    block_pct: float = Field(3.0, ge=0.5, le=20.0)
     margin_scale: float = Field(1.0, ge=0.0, le=4.0)  # global "buffer" multiplier on class margins
     # face/head objects that overlap a more reliable one on >= this share of their life are merged into it
     # (union of boxes, nothing lost); lower = merge more, 0 = off
     merge_overlap: float = Field(0.6, ge=0.0, le=1.0)
     audio: Literal["keep", "drop"] = "keep"
     quality: Literal["standard", "archival"] = "standard"   # VideoToolbox vs libx264/libx265
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_block_px(cls, v: Any) -> Any:
+        """Settings saved before block_pct (job.json, batches, the browser's remembered settings) carry an absolute
+        block_px; read it as px at 1080p so stored jobs still validate."""
+        if isinstance(v, dict) and "block_px" in v:
+            v = dict(v)
+            px = v.pop("block_px")
+            if "block_pct" not in v and isinstance(px, (int, float)):
+                v["block_pct"] = min(20.0, max(0.5, round(px / 1080 * 100, 1)))
+        return v
 
 
 # ---------------------------------------------------------------- job / batch state

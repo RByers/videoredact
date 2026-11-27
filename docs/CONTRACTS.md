@@ -159,7 +159,7 @@ Render, verify (reference) and the server preview call this one function with th
 ### 5.3 Redaction paint (`common.paint.paint_planes`) — render, server preview and verify reference
 Input: 4:2:0 planes `[Y, U, V]` (8- or 10-bit), boxes `(x0, y0, x1, y1, style)` in luma-plane pixels (even). Order:
 all `pixelate` boxes (plan order), then all `solid` boxes (solid wins overlaps). **pixelate**: the grid is anchored
-to the **frame**, not the box: grid lines at multiples of `B = block_px` (default 32) in luma, at `(k·B)//2` in chroma;
+to the **frame**, not the box: grid lines at multiples of `B = block_px` (from settings `block_pct`: 3% of the shorter side) in luma, at `(k·B)//2` in chroma;
 every box pixel = rounded mean of the **source (unpainted)** pixels of the whole grid cell it lies in (clipped to the
 frame). A cell's value is independent of the box, so tracking jitter of a box never re-samples its interior (no
 shimmer) and overlapping pixelate boxes agree. **solid**: Y = 16 (limited) / 0 (full range), U = V = 128, `<< 2`
@@ -205,7 +205,9 @@ current plan. `export/manifest.json` (`ExportManifest`).
 `Settings` (operator choices, stored in job.json/batch): `detect {enabled}`, `motion {enabled}` (both default
 true; decision 11), `preset fast|balanced|thorough` (default balanced),
 `classes {face:{enabled, head_fallback?}, plate:{enabled}, text:{enabled}}` (defaults: face on, plate/text off),
-`threshold` 0.5, `style pixelate|solid` (pixelate), `block_px` 32, `margin_scale` 1.0, `merge_overlap` 0.6 (0 = off;
+`threshold` 0.5, `style pixelate|solid` (pixelate), `block_pct` 3.0 (pixelation cell, % of the frame's shorter side;
+the plan stores it resolved per video as `render.block_px` = `presets.block_px_for`, e.g. 32 at 1080p, 65 at 4K; a
+legacy `block_px` setting is read as px at 1080p), `margin_scale` 1.0, `merge_overlap` 0.6 (0 = off;
 track merges a face/head object into a more reliable one it overlaps on >= this share of its frames), `audio keep|drop` (keep),
 `quality standard|archival`. Concrete preset passes: `common.presets.PRESETS`; class catalogue (experimental /
 manual-only flags) `CLASS_CATALOG`; head fallback on by default in balanced + thorough (`presets.head_fallback`).

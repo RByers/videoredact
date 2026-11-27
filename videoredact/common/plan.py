@@ -221,7 +221,7 @@ def empty_plan(width: int, height: int, n_frames: int, fps: Sequence[int], setti
     from .presets import default_render_params
     st = _d(settings)
     from ..contracts.models import Settings
-    rp = default_render_params(Settings.model_validate(st))
+    rp = default_render_params(Settings.model_validate(st), width, height)
     return {"schema": "videoredact.plan/1", "rev": 0,
             "video": {"width": width, "height": height, "n_frames": n_frames, "fps": list(fps)},
             "render": _d(rp), "audio": {"mode": st.get("audio", "keep"), "mute": []}, "objects": [], "source": {}}

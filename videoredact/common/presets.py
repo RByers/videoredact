@@ -103,8 +103,15 @@ def class_enabled(settings: Settings, cls: str) -> bool:
     return bool(c and c.enabled)
 
 
-def default_render_params(settings: Settings) -> RenderParams:
-    return RenderParams(style=settings.style, block_px=settings.block_px, margin_scale=settings.margin_scale,
+def block_px_for(block_pct: float, width: int, height: int) -> int:
+    """Pixelation cell size in luma pixels: block_pct % of the frame's shorter side (so the mosaic looks the same at
+    720p, 1080p and 4K, portrait or landscape), at least 4."""
+    return max(4, round(min(width, height) * block_pct / 100))
+
+
+def default_render_params(settings: Settings, width: int, height: int) -> RenderParams:
+    return RenderParams(style=settings.style, block_px=block_px_for(settings.block_pct, width, height),
+                        margin_scale=settings.margin_scale,
                         classes={k: ClassGeometry(**v) for k, v in GEOMETRY.items()})
 
 

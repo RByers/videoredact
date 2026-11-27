@@ -345,6 +345,7 @@ function editPane() {
   }
   function globalStyle() {
     const rp = S.plan.render;
+    const short = Math.min(S.plan.video.width, S.plan.video.height);   // block % is of the shorter side (presets.block_px_for)
     const send = debounce(patch => E.setRender({ ...structuredClone(S.plan.render), ...patch }), 250);
     const geo = (c, g) => h("tr", {}, h("td", {}, c),
       h("td", {}, h("input", { type: "number", class: "num s", min: 0, max: 100, step: 1, value: Math.round(g.margin_pct * 100), onchange: e => send({ classes: { ...rp.classes, [c]: { ...g, margin_pct: +e.target.value / 100 } } }) })),
@@ -353,7 +354,7 @@ function editPane() {
     return h("div", { class: "group" }, h("h3", {}, "All objects: style and buffer"),
       h("div", { class: "row" }, h("label", {}, "Default style"),
         h("select", { onchange: e => E.setRender({ ...structuredClone(rp), style: e.target.value }) }, [["pixelate", "pixelate"], ["solid", "solid black"]].map(([v, l]) => h("option", { value: v, selected: rp.style === v }, l))),
-        h("label", {}, "Block"), h("input", { type: "number", class: "num", min: 4, max: 256, value: rp.block_px, onchange: e => send({ block_px: Math.max(4, Math.min(256, +e.target.value || 32)) }) }), h("span", { class: "dim" }, "px")),
+        h("label", { title: "Pixelation cell size as a percentage of the video's shorter side" }, "Block"), h("input", { type: "number", class: "num", min: 0.5, max: 20, step: 0.5, value: +(rp.block_px / short * 100).toFixed(1), onchange: e => send({ block_px: Math.max(4, Math.round(short * Math.max(0.5, Math.min(20, +e.target.value || 3)) / 100)) }) }), h("span", { class: "dim" }, `% of frame (${rp.block_px} px)`)),
       h("div", { class: "row" }, h("label", {}, "Buffer "), h("b", { id: "msv" }, Math.round(rp.margin_scale * 100) + "%"),
         h("input", { type: "range", min: 0, max: 3, step: 0.1, value: rp.margin_scale, class: "grow", oninput: e => { document.getElementById("msv").textContent = Math.round(e.target.value * 100) + "%"; }, onchange: e => send({ margin_scale: +e.target.value }) })),
       h("table", { class: "tbl geo" }, h("thead", {}, h("tr", {}, h("th", {}, "class"), h("th", { title: "extra margin each side, % of box" }, "margin %"), h("th", { title: "extra on top, % of height" }, "up %"), h("th", { title: "minimum margin (codec bleed guard)" }, "min px"))),
