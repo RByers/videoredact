@@ -1,6 +1,6 @@
 // Queue / dashboard: batches and jobs, per-stage status (incl. skipped), live progress + ETA, cancel / retry / logs.
 import { api, subscribe } from "./api.js";
-import { h, clear, fmtDur, fmtClock, toast } from "./util.js";
+import { h, clear, fmtDur, fmtClock, toast, confirmDialog } from "./util.js";
 
 export const STAGES = ["ingest", "motion", "detect", "track", "plan", "render", "verify", "export"];
 const OVERNIGHT = ["ingest", "motion", "detect", "track", "plan"];
@@ -25,6 +25,7 @@ export async function mount(root) {
   const unsubs = [
     subscribe("job", j => { jobs.set(j.id, j); if (j.status !== "processing" && j.status !== "rendering") progress.delete(j.id); draw(); }),
     subscribe("progress", p => { progress.set(p.job_id, p); draw(); }),
+    subscribe("batch_deleted", ({ id }) => { const i = batches.findIndex(x => x.id === id); if (i >= 0) { for (const j of batches[i].jobs) { jobs.delete(j.id); progress.delete(j.id); openLogs.delete(j.id); } batches.splice(i, 1); draw(); } }),
     subscribe("batch", b => { const i = batches.findIndex(x => x.id === b.id); if (i >= 0) batches[i] = b; else batches.unshift(b); for (const j of b.jobs) jobs.set(j.id, j); draw(); }),
   ];
   const timer = setInterval(() => { if (!document.hidden) load().catch(() => { }); }, 10000); // belt and braces vs missed events
@@ -50,7 +51,9 @@ export async function mount(root) {
         h("span", { class: "badge " + b.state }, b.state),
         Object.entries(counts).map(([k, v]) => h("span", { class: "dim" }, `${v} ${k}`)),
         eta > 0 ? h("span", { class: "eta" }, `ETA ${fmtDur(eta)} - done ${fmtClock(new Date(Date.now() + eta * 1000).toISOString())}`) : null,
-        active ? h("button", { onclick: () => act(() => api.cancelBatch(b.id), "Batch cancelled") }, "Cancel batch") : null),
+        active ? h("button", { onclick: () => act(() => api.cancelBatch(b.id), "Batch cancelled") }, "Cancel batch") : null,
+        h("button", { class: "danger", disabled: busyJobs(js), title: busyJobs(js) ? "Cancel the batch (or wait for it to finish) before deleting it" : "Delete this batch and all of its working files",
+          onclick: () => deleteBatch(b, js) }, "Delete batch")),
       h("div", { class: "jobs" }, js.map(jobRow)));
   }
 
@@ -92,6 +95,31 @@ export async function mount(root) {
       h("span", { class: "lbl" }, s),
       h("span", { class: "sub" }, v.state === "running" ? Math.round(frac * 100) + "%" + (live && p.eta_s != null ? " " + fmtDur(p.eta_s) : "") : v.state === "done" && v.elapsed_s != null ? fmtDur(v.elapsed_s) : v.state === "skipped" ? "skipped" : v.state === "pending" ? "" : v.state));
     return chip;
+  }
+
+  // Any job with a queued / running stage (overnight or render / verify / export): the server refuses deletion.
+  function busyJobs(js) { return js.some(j => STAGES.some(s => ["queued", "running"].includes(j.stages[s]?.state))); }
+
+  async function deleteBatch(b, js) {
+    const unexported = js.filter(j => j.status !== "exported").length;
+    const ok = await confirmDialog({
+      title: `Delete batch "${b.name}"?`,
+      danger: true, confirm: "Delete batch and files",
+      body: [
+        h("p", {}, `This permanently deletes the batch and all working files of its ${js.length} video${js.length === 1 ? "" : "s"}: `
+          + "the working copies of the sources, proxies, detections, review edits, renders, verify reports and logs."),
+        unexported ? h("p", { class: "err-t" }, `${unexported} video${unexported === 1 ? " has" : "s have"} not been exported; ${unexported === 1 ? "its" : "their"} review work will be lost.`) : null,
+        h("p", { class: "dim" }, "The original files and anything already exported to the stick are not touched. This cannot be undone."),
+      ],
+    });
+    if (!ok) return;
+    try {
+      await api.deleteBatch(b.id);
+      batches = batches.filter(x => x.id !== b.id);
+      for (const j of js) { jobs.delete(j.id); progress.delete(j.id); openLogs.delete(j.id); }
+      toast("Batch deleted", "ok", 2000);
+      draw();
+    } catch (e) { toast(e.detail || e.message, "err", 6000); }
   }
 
   async function act(fn, okMsg) {

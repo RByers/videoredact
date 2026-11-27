@@ -174,30 +174,65 @@ def retry(jid: str, req: Optional[RetryRequest] = None, ctx: Ctx = Depends(get_c
     return summary_of(ctx, jid)
 
 
+def _busy_stages(job: JobPaths) -> list[str]:
+    if not job.job_json.exists():
+        return []
+    return [s for s, st in load_job(job).stages.items() if st.state in ("running", "queued")]
+
+
+def _purge_job_files(job: JobPaths) -> None:
+    """Remove a job's whole working directory. Caller holds W/queue.lock and has checked nothing is busy."""
+    try:
+        from ..render import forget_preview
+        from . import thumbs
+        thumbs.forget(job)           # stop the thumbnail sweep first: it would reopen the source
+        forget_preview(job)          # close cached decoders / preview state before the files go away
+    except Exception:  # noqa: BLE001 - purge must not fail on cache cleanup
+        pass
+    shutil.rmtree(job.root)
+
+
 @router.delete("/api/jobs/{jid}", status_code=204)
 def purge(jid: str, confirm: str = "", ctx: Ctx = Depends(get_ctx)):
     job = ctx.job(jid)
     if confirm != jid:
         raise ApiError(400, "confirm_required", "pass ?confirm=<job id>")
     with file_lock(ctx.work / "queue.lock"):
-        doc = load_job(job)
-        busy = [s for s, st in doc.stages.items() if st.state in ("running", "queued")]
+        busy = _busy_stages(job)
         if busy:
             raise ApiError(409, "job_busy", f"stages {busy} are queued or running; cancel the job first")
-        bid = doc.batch_id
-        try:
-            from ..render import forget_preview
-            from . import thumbs
-            thumbs.forget(job)           # stop the thumbnail sweep first: it would reopen the source
-            forget_preview(job)          # close cached decoders / preview state before the files go away
-        except Exception:  # noqa: BLE001 - purge must not fail on cache cleanup
-            pass
-        shutil.rmtree(job.root)
+        bid = load_job(job).batch_id
+        _purge_job_files(job)
     if bid and batch_path(bid, ctx.work).exists():
         with file_lock(ctx.work / "batches" / f"{bid}.lock"):
             b = read_model(batch_path(bid, ctx.work), BatchDoc)
             b.jobs = [j for j in b.jobs if j != jid]
             atomic_write_json(batch_path(bid, ctx.work), b)
+    notify.changed()
+    return Response(status_code=204)
+
+
+@router.delete("/api/batches/{bid}", status_code=204)
+def delete_batch(bid: str, confirm: str = "", ctx: Ctx = Depends(get_ctx)):
+    """Delete a batch and every working file of its jobs (source copies, proxies, detections, plans, renders,
+    logs, ...). All or nothing: refused while any of its jobs has a queued or running stage. Exported copies on
+    the stick are not touched."""
+    b = get_batch(ctx, bid)
+    if confirm != bid:
+        raise ApiError(400, "confirm_required", "pass ?confirm=<batch id>")
+    with file_lock(ctx.work / "queue.lock"):
+        b = get_batch(ctx, bid)
+        jobs = [JobPaths.for_id(j, ctx.work) for j in b.jobs]
+        jobs = [j for j in jobs if j.root.is_dir()]
+        busy = {j.id: s for j in jobs if (s := _busy_stages(j))}
+        if busy:
+            raise ApiError(409, "batch_busy", f"jobs {sorted(busy)} have queued or running stages; cancel the batch first")
+        with file_lock(ctx.work / "batches" / f"{bid}.lock"):
+            for j in jobs:
+                _purge_job_files(j)
+            batch_path(bid, ctx.work).unlink(missing_ok=True)
+        (ctx.work / "batches" / f"{bid}.lock").unlink(missing_ok=True)
+    notify.changed()
     return Response(status_code=204)
 
 
@@ -285,12 +320,17 @@ def collect_events(ctx: Ctx, cur: _Cursor) -> list[bytes]:
                 cur.prog_sig[jid], cur.prog_t[jid] = ps, now
     for gone in set(cur.job_sig) - set(by_id):
         cur.job_sig.pop(gone, None)
+    seen_b: set[str] = set()
     for b in views.list_batches(ctx.work):
+        seen_b.add(b.id)
         bs = _sig(batch_path(b.id, ctx.work))
         if bs != cur.batch_sig.get(b.id):
             cur.batch_sig[b.id] = bs
             etas = etas if etas is not None else views.etasvc.queue_eta(ctx.work, jd)
             out.append(_sse("batch", dump(views.batch_summary(ctx.work, b, etas, by_id))))
+    for gone in set(cur.batch_sig) - seen_b:
+        cur.batch_sig.pop(gone, None)
+        out.append(_sse("batch_deleted", {"id": gone}))
     bs_ = ctx.bench_state
     bsig = (bs_["fraction"], bs_["msg"], bs_["done"])
     if cur.bench is None and bs_["done"]:

@@ -35,6 +35,7 @@ export const api = {
   batches: () => get("/api/batches"),
   batch: id => get(`/api/batches/${id}`),
   cancelBatch: id => post(`/api/batches/${id}/cancel`),
+  deleteBatch: id => call("DELETE", `/api/batches/${id}?confirm=${id}`),
   jobs: (batch, status) => get("/api/jobs" + qs({ batch, status })),
   job: id => get(`/api/jobs/${id}`),
   run: (id, stages, force = false, args = {}) => post(`/api/jobs/${id}/run`, { stages, force, args }),
@@ -66,7 +67,7 @@ export const api = {
 };
 
 // ---- SSE hub with polling fallback. subscribe(kind, fn) -> unsubscribe.
-// kinds: progress job batch worker bench status
+// kinds: progress job batch batch_deleted worker bench status
 const subs = new Map();
 let es = null, pollTimer = 0, connected = false;
 export function subscribe(kind, fn) {
@@ -80,7 +81,7 @@ function start() {
   if (es || pollTimer) return;
   if (!window.EventSource) { poll(); return; }
   es = new EventSource("/api/events");
-  for (const k of ["progress", "job", "batch", "worker", "bench"]) es.addEventListener(k, ev => { try { fire(k, JSON.parse(ev.data)); } catch (e) { console.error(e); } });
+  for (const k of ["progress", "job", "batch", "batch_deleted", "worker", "bench"]) es.addEventListener(k, ev => { try { fire(k, JSON.parse(ev.data)); } catch (e) { console.error(e); } });
   es.onopen = () => { connected = true; fire("status", { sse: true }); };
   es.onerror = () => { if (connected) fire("status", { sse: false }); connected = false; /* EventSource retries by itself */ };
 }

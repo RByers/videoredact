@@ -279,6 +279,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `POST /api/batches` | `CreateBatchRequest` | 201 `BatchSummary` |
 | `GET /api/batches` · `GET /api/batches/{bid}` | | `[BatchSummary]` newest first · `BatchSummary` |
 | `POST /api/batches/{bid}/cancel` | | `BatchSummary` |
+| `DELETE /api/batches/{bid}?confirm=<bid>` | | 204; deletes `batches/<bid>.json` and every job directory of the batch (all working files; sources on the stick and exports untouched); 409 `batch_busy` while any job has a queued/running stage (nothing deleted) |
 | `GET /api/jobs?batch=&status=` | | `[JobSummary]` |
 | `GET /api/jobs/{jid}` | | `{job: JobDoc, summary: JobSummary, index: IndexDoc|null, progress: ProgressDoc|null}` |
 | `POST /api/jobs/{jid}/run` | `RunStagesRequest` | `JobSummary` (queued, priority 10) |
@@ -286,7 +287,7 @@ token only. All responses: `Cache-Control: no-store`; HTML: `Content-Security-Po
 | `DELETE /api/jobs/{jid}?confirm=<jid>` | | 204 (purge; 409 while running) |
 | `GET /api/jobs/{jid}/log/{stage}?tail=200` | | `text/plain` |
 | `GET /api/jobs/{jid}/audit` | | `{ok, bad_seq, entries: [AuditEntry]}` |
-| `GET /api/events` | | SSE: `progress` ProgressDoc (≤ 1/s/job), `job` JobSummary, `batch` BatchSummary, `worker` `{alive, pid, heartbeat, current}`, `bench` `{fraction, msg, done}`; `: ping` every 15 s. `?for=<s>` ends the stream after that long (`for=0`: initial snapshot only) |
+| `GET /api/events` | | SSE: `progress` ProgressDoc (≤ 1/s/job), `job` JobSummary, `batch` BatchSummary, `batch_deleted` `{id}`, `worker` `{alive, pid, heartbeat, current}`, `bench` `{fraction, msg, done}`; `: ping` every 15 s. `?for=<s>` ends the stream after that long (`for=0`: initial snapshot only) |
 | `GET /api/progress` | | polling fallback `{jobs: [JobSummary], progress: [ProgressDoc], worker}` |
 | `GET /api/jobs/{jid}/proxy.mp4` · `/render.mp4` | | `video/mp4`, HTTP Range (206) |
 | `GET /api/jobs/{jid}/index` | | `IndexDoc` |

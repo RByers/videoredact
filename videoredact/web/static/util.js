@@ -56,6 +56,23 @@ export function fmtTC(sec) { // m:ss.cc
   return `${m}:${s.toFixed(2).padStart(5, "0")}`;
 }
 
+// Modal confirmation (native <dialog>; Esc / Cancel = no). Resolves true only when the confirm button is pressed.
+// `body` is text or nodes; `danger` styles the confirm button as destructive and focuses Cancel by default.
+export function confirmDialog({ title, body, confirm = "OK", danger = false }) {
+  return new Promise(resolve => {
+    let ok = false;
+    const cancelBtn = h("button", { type: "button", onclick: () => dlg.close() }, "Cancel");
+    const okBtn = h("button", { type: "button", class: danger ? "danger" : "primary", onclick: () => { ok = true; dlg.close(); } }, confirm);
+    const dlg = h("dialog", { class: "confirm", "aria-label": title },
+      h("h2", {}, title), h("div", { class: "cbody" }, body),
+      h("div", { class: "row cacts" }, h("span", { class: "grow" }), cancelBtn, okBtn));
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(ok); });
+    document.body.append(dlg);
+    dlg.showModal();
+    (danger ? cancelBtn : okBtn).focus();
+  });
+}
+
 let toastEl = null, toastTimer = 0;
 export function toast(msg, kind = "info", ms = 4000) {
   if (!toastEl) { toastEl = h("div", { id: "toast", role: "status" }); document.body.append(toastEl); }

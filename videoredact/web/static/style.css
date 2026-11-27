@@ -216,3 +216,9 @@ button.danger.armed { background: #7a3030; color: #fff; border-color: #c04848; }
 .ctxmenu button:hover:not(:disabled) { background: #2a3140; }
 .ctxmenu button.danger { color: #ff9a9a; }
 .ctxmenu button:disabled { opacity: .45; }
+/* confirmation dialog */
+dialog.confirm { max-width: 520px; background: var(--bg2); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; box-shadow: 0 10px 40px #000a; }
+dialog.confirm::backdrop { background: #0009; }
+dialog.confirm .cbody p { margin: 6px 0; }
+dialog.confirm .cacts { margin-top: 14px; }
+dialog.confirm button.danger { background: #7a3030; color: #fff; border-color: #c04848; }

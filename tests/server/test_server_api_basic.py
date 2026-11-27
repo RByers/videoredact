@@ -406,6 +406,48 @@ def test_batch_validation(work):
     assert c.get("/api/batches").json() == []
 
 
+def test_delete_batch_removes_all_working_files(work, fake_stages):
+    c = make_client(work)
+    a, b = str(work / "stick" / "a.mp4"), str(work / "stick" / "b.mov")
+    bs = c.post("/api/batches", json={"name": "doomed", "paths": [a, b], "settings": _settings()}).json()
+    keep = c.post("/api/batches", json={"name": "kept", "paths": [a], "settings": _settings(), "start": False}).json()
+    bid, jids = bs["id"], [j["id"] for j in bs["jobs"]]
+    # confirmation required; unknown batch 404; refused (and nothing removed) while jobs are queued
+    assert c.delete(f"/api/batches/{bid}").status_code == 400
+    assert c.delete(f"/api/batches/{bid}", params={"confirm": "b_other"}).status_code == 400
+    assert c.delete("/api/batches/b_nope", params={"confirm": "b_nope"}).status_code == 404
+    r = c.delete(f"/api/batches/{bid}", params={"confirm": bid})
+    assert r.status_code == 409 and r.json()["error"] == "batch_busy"
+    assert all(JobPaths.for_id(j, work).root.exists() for j in jids)
+    pipeline.run_worker(work, drain=True)
+    assert all(JobPaths.for_id(j, work).log("ingest").exists() for j in jids)
+    r = c.delete(f"/api/batches/{bid}", params={"confirm": bid})
+    assert r.status_code == 204
+    assert not any(JobPaths.for_id(j, work).root.exists() for j in jids)
+    assert not (work / "batches" / f"{bid}.json").exists() and not (work / "batches" / f"{bid}.lock").exists()
+    assert c.get(f"/api/batches/{bid}").status_code == 404
+    assert [x["id"] for x in c.get("/api/batches").json()] == [keep["id"]]
+    assert {j["id"] for j in c.get("/api/jobs").json()} == {keep["jobs"][0]["id"]}
+    assert JobPaths.for_id(keep["jobs"][0]["id"], work).root.exists()
+    assert (work / "stick" / "a.mp4").exists() and (work / "stick" / "b.mov").exists()   # originals untouched
+    assert c.delete(f"/api/batches/{bid}", params={"confirm": bid}).status_code == 404
+
+
+def test_delete_batch_sse_event(work, fake_stages):
+    c = make_client(work)
+    bs = c.post("/api/batches", json={"paths": [str(work / "stick" / "a.mp4")], "settings": _settings(),
+                                      "start": False}).json()
+    from videoredact.server.routes_jobs import _Cursor, collect_events
+    ctx = c.app.state.ctx
+    cur = _Cursor()
+    first = b"".join(collect_events(ctx, cur))
+    assert b"event: batch\n" in first and b"batch_deleted" not in first
+    assert c.delete(f"/api/batches/{bs['id']}", params={"confirm": bs["id"]}).status_code == 204
+    after = b"".join(collect_events(ctx, cur))
+    assert b"event: batch_deleted\n" in after and bs["id"].encode() in after
+    assert b"batch_deleted" not in b"".join(collect_events(ctx, cur))     # reported once
+
+
 def test_job_detail_run_cancel_retry_purge(work, fake_stages):
     c = make_client(work)
     bs = c.post("/api/batches", json={"paths": [str(work / "stick" / "a.mp4")], "settings": _settings()}).json()
