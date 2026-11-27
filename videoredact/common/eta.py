@@ -26,7 +26,9 @@ _FACE = {"fast": 0.0125, "balanced": 0.023, "thorough": 0.043}
 # verify: measured on the same 1080p clip (937 frames, YuNet on CoreML overlapped with the pixel checks): 39 ms per
 # frame = 0.019 s per Mpx-frame, ~1.2 machine-min per video-min (was 75 ms with YuNet on the CPU); short 720p clips
 # measure ~0.03 (tiles are a larger share per Mpx, fixed costs count more)
-_COMMON = {"ingest": 0.005, "motion": 0.002, "track": 0.0005, "plan": 0.0002, "render": 0.0035,
+# plan: dominated by the objects-list thumbnails, one sequential source decode over the frames holding objects
+# (4K VP9 measured 33 ms per frame = 0.004 s per Mpx-frame; an upper bound, sparse objects decode less)
+_COMMON = {"ingest": 0.005, "motion": 0.002, "track": 0.0005, "plan": 0.004, "render": 0.0035,
            "verify": 0.02, "export": 0.0005}
 
 
@@ -95,6 +97,8 @@ def stage_seconds(stage: str, probe: FileProbe, settings: Settings, cal: Calibra
             c += cal.extra_cost.get(f"plate_{settings.preset}", 0.0)
         if class_enabled(settings, "text"):
             c += cal.extra_cost.get("text", 0.0)
+    if stage == "plan" and not stage_enabled(settings, "detect"):
+        c = 0.0                                     # empty manual-only plan: no objects, no thumbnails to decode
     s = cal.per_file_s.get(stage, 0.0) + c * mpxf
     if stage in ("ingest", "export"):
         s += probe.size / cal.copy_bytes_per_s

@@ -59,6 +59,25 @@ def test_track_and_plan_on_fixture(fixture_job, tmp_path):
     assert any(i["kind"] == "candidate" and 38 <= i["n0"] <= 45 for i in items)
 
 
+
+def test_plan_stage_writes_every_object_thumbnail(fixture_job, tmp_path):
+    """The registered plan stage = draft_plan + every object's objects-list thumbnail, from the same pixels the
+    review preview shows, so review opens without decoding."""
+    from videoredact.common import thumbs
+    from videoredact.common.jobs import stage_function
+    from videoredact.render import preview_frame
+    job = _copy(fixture_job, tmp_path)
+    (job.root / "thumbs" / "stale.jpg").parent.mkdir(exist_ok=True)
+    (job.root / "thumbs" / "stale.jpg").write_bytes(b"x")
+    st = Settings()
+    track(job, st)
+    r = stage_function("plan")(job, st)
+    keys = [thumbs.default_key(o) for o in read_json(job.plan)["objects"]]
+    assert keys and r.stats["thumbnails"] == len(keys) and r.outputs == ["plan.json", "review.json"]
+    assert sorted(p.name for p in (job.root / "thumbs").iterdir()) == sorted(thumbs.thumb_file(job, k).name for k in keys)
+    k = keys[-1]
+    assert thumbs.thumb_file(job, k).read_bytes() == thumbs.crop_jpeg(preview_frame(job, k[1], "source"), k[2])
+
 def test_track_without_motion_flags_no_cut_info(fixture_job, tmp_path):
     job = _copy(fixture_job, tmp_path)
     job.motion.unlink()

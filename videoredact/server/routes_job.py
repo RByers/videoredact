@@ -218,8 +218,7 @@ def _thumb_key(ctx: Ctx, jid: str, oid: str, n: Optional[int]):
 def _prefetch(job, plan) -> thumbs.JobThumbs:
     """Queue every object's default thumbnail (once per plan version) on the job's thumbnail sweep."""
     jt = thumbs.for_job(job)
-    jt.prefetch(plan, [thumbs.thumb_key(o.id, o.keys[len(o.keys) // 2][0], o.keys[len(o.keys) // 2][1:5])
-                       for o in plan.objects])
+    jt.prefetch(plan, [thumbs.default_key(o) for o in plan.objects])
     return jt
 
 

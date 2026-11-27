@@ -20,7 +20,7 @@ STAGE_FUNCS = {
     "motion": "videoredact.motion:compute_motion",
     "detect": "videoredact.detect:detect",
     "track": "videoredact.track:track",
-    "plan": "videoredact.track:draft_plan",
+    "plan": "videoredact.pipeline.stages:plan",          # track.draft_plan + objects-list thumbnails
     "render": "videoredact.render:render",
     "verify": "videoredact.verify:verify",
     "export": "videoredact.export:export",

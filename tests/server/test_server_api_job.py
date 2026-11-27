@@ -294,8 +294,9 @@ def test_thumb(fxc):
 
 
 def test_thumbs_are_one_sweep_in_frame_order(fxc, fxw):
-    """The first thumbnail request queues every object's default thumbnail; one worker decodes each needed frame
-    once, in increasing order, and later requests are served from memory without decoding."""
+    """With no thumbnails on disk (the fixture plan was not made by the plan stage), the first thumbnail request
+    queues every object's default thumbnail; one worker decodes each needed frame once, in increasing order, and
+    later requests are served from memory without decoding."""
     from videoredact.server import thumbs
     plan = read_json(fxw / "jobs" / FJ / "plan.json")
     mids = {o["id"]: o["keys"][len(o["keys"]) // 2][0] for o in plan["objects"]}

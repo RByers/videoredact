@@ -25,7 +25,7 @@ from ..common.video import FrameReader, open_video
 from ..contracts.models import AudioPlan, IndexDoc, PlanDoc, RenderMeta, Settings
 from . import media
 
-__all__ = ["render", "preview_frame", "thumb_frame", "plan_hash", "forget_preview"]
+__all__ = ["render", "preview_frame", "thumb_frame", "source_frames", "write_default_thumbs", "plan_hash", "forget_preview"]
 
 # test hook: callable(n, planes, fmt) invoked with exactly the planes handed to the encoder for frame n
 _TAP = None
@@ -270,6 +270,44 @@ def thumb_frame(job: JobPaths, n: int):
     """preview_frame(job, n, "source") on a decoder of its own: thumbnail batches ask for frames in increasing order,
     which this reader then decodes sequentially (FrameReader re-seeks only on a backward step or a long gap)."""
     return _preview(_pctx(job, "thumbs"), n, "source")
+
+
+def source_frames(job: JobPaths, ns):
+    """Yield (n, RGB display-space source frame) for the increasing frame numbers `ns`, exactly as
+    preview_frame(job, n, "source") shows them, from one sequential decode on a reader of its own (closed after)."""
+    index = read_model(job.index, IndexDoc)
+    matrix = media.colour_matrix(index)
+    with FrameReader(job.source(), index) as reader:
+        for n in ns:
+            planes, fmt, _ = media.paint_frame(reader.get(n), index, [], 0)
+            yield n, media.planes_to_rgb(planes, fmt, matrix)
+
+
+def write_default_thumbs(job: JobPaths, objects, progress: ProgressFn = null_progress,
+                         cancel: Optional[CancelToken] = None) -> int:
+    """Replace <job>/thumbs/ with every object's objects-list thumbnail (common.thumbs.default_key), in one
+    sequential sweep over the frames that hold them. Returns the number written; progress (frames, of, msg)."""
+    import shutil
+    from ..common import thumbs as T
+    by_n: dict[int, list] = {}
+    for o in objects:
+        k = T.default_key(o)
+        by_n.setdefault(k[1], []).append(k)
+    shutil.rmtree(T.thumb_dir(job), ignore_errors=True)
+    ns, written = sorted(by_n), 0
+    if not ns:
+        return 0                                            # manual-only plan: nothing to decode
+    for i, (n, img) in enumerate(source_frames(job, ns)):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        for k in by_n[n]:
+            try:
+                T.save_thumb(job, k, T.crop_jpeg(img, k[2]))
+                written += 1
+            except ValueError:
+                pass                                        # off-frame box: the server reports it on request
+        progress(i + 1, len(ns), "thumbnails")
+    return written
 
 
 def _preview(pc: _PreviewCtx, n: int, mode: str):

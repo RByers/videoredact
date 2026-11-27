@@ -1,60 +1,36 @@
-"""Object thumbnails, batched. A thumbnail is a crop of one source frame, and a random source frame is expensive
-(seek to the keyframe before it and decode forward: ~1.5 s on 4K VP9 with 100-frame GOPs), while the next frame of
-a sequential decode is cheap (~35 ms). So thumbnails are never decoded one request at a time: every request joins a
-per-job queue, and one worker thread per job decodes the queued frames in increasing frame order (an elevator
-sweep) on a decoder of its own (registry "thumb_frame"), cropping every thumbnail wanted from each frame it visits.
-Opening a job's review (or its first thumbnail request) queues the default thumbnail of every plan object, so one
-sweep fills the whole objects list. Results are keyed by (object, frame, box) - an edited box is a new key, never
-stale - and kept in memory and in <job>/thumbs/ (so reopening a job decodes nothing; purge removes them)."""
+"""Object thumbnails for the review UI, batched (common/thumbs.py explains why and owns the key, crop and disk cache;
+the plan stage already wrote every object's default thumbnail). Requests for thumbnails not on disk join a per-job
+queue; one worker thread per job decodes the queued frames in increasing order (an elevator sweep) on a decoder of
+its own (registry "thumb_frame") and crops every thumbnail wanted from each frame it visits. Opening a job's review
+(or its first thumbnail request) queues every object's default thumbnail - normally all on disk already, so only
+objects added or edited since the plan stage cost a decode. Results are kept in memory and in <job>/thumbs/."""
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import os
 import threading
 from typing import Optional
 
-import cv2
 import numpy as np
 
+from ..common import thumbs as T
 from ..common.paths import JobPaths
 from ..common.progress import StageError
 from ..pipeline import registry
 from .core import ApiError
 
-Key = tuple                      # (oid, n, (x0, y0, x1, y1))
-MAX_SIDE = 128
+Key = T.Key
+thumb_key = T.thumb_key
+default_key = T.default_key
+
 WAIT_S = 600.0                   # a sweep over a long video can take minutes; the request just waits for its turn
 MAX_CACHED = 20000
 
 
-def thumb_key(oid: str, n: int, box) -> Key:
-    return (oid, int(n), tuple(round(float(v), 2) for v in box[:4]))
-
-
-def _resize(img: np.ndarray) -> np.ndarray:
-    h0, w0 = img.shape[:2]
-    if max(h0, w0) <= MAX_SIDE:
-        return img
-    s = MAX_SIDE / max(h0, w0)
-    return cv2.resize(img, (max(1, round(w0 * s)), max(1, round(h0 * s))), interpolation=cv2.INTER_AREA)
-
-
 def crop_jpeg(img: np.ndarray, box) -> bytes:
-    """JPEG of the object box plus a 30 % margin, longest side <= 128. ApiError 404 if the box is off-frame."""
-    H, W = img.shape[:2]
-    x0, y0, x1, y1 = box[:4]
-    mx, my = max(4.0, 0.3 * (x1 - x0)), max(4.0, 0.3 * (y1 - y0))
-    a, b = max(0, int(x0 - mx)), max(0, int(y0 - my))
-    c, d = min(W, int(x1 + mx) + 1), min(H, int(y1 + my) + 1)
-    if c - a < 2 or d - b < 2:
-        raise ApiError(404, "empty_crop", "object box outside the frame")
-    out = _resize(img[b:d, a:c])
-    ok, buf = cv2.imencode(".jpg", cv2.cvtColor(np.ascontiguousarray(out), cv2.COLOR_RGB2BGR),
-                           [cv2.IMWRITE_JPEG_QUALITY, 80])
-    if not ok:
-        raise ApiError(500, "encode_failed", "jpeg")
-    return buf.tobytes()
+    try:
+        return T.crop_jpeg(img, box)
+    except ValueError as e:
+        raise ApiError(404, "empty_crop", str(e))
 
 
 def _frame_error(e: Exception) -> ApiError:
@@ -82,26 +58,13 @@ class JobThumbs:
         self.closed = False
 
     # -------------------------------------------------------------------------------------------- requests
-    def _file(self, key: Key):
-        return self.job.root / "thumbs" / (hashlib.sha1(repr(key).encode()).hexdigest()[:24] + ".jpg")
-
     def _queue(self, key: Key) -> None:
         if key in self.done:
             return
         try:
-            self.done[key] = self._file(key).read_bytes()
+            self.done[key] = T.thumb_file(self.job, key).read_bytes()
         except OSError:
             self.pending.setdefault(key[1], {})[key] = key[2]
-
-    def _save(self, key: Key, data: bytes) -> None:
-        f = self._file(key)
-        try:
-            f.parent.mkdir(exist_ok=True)
-            tmp = f.with_name(f"{f.stem}.{threading.get_ident()}.part")
-            tmp.write_bytes(data)
-            os.replace(tmp, f)
-        except OSError:
-            pass                                           # the disk copy is only a cache
 
     def prefetch(self, plan, keys) -> None:
         """Queue `keys` once per plan document (a changed plan is a new object from pipeline.docs)."""
@@ -181,7 +144,7 @@ class JobThumbs:
                     except ApiError as e:
                         out[k] = e
                     else:
-                        self._save(k, out[k])
+                        T.save_thumb(self.job, k, out[k])
             with self.cond:
                 self.done.update(out)
                 self.pos = n
