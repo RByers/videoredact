@@ -1,17 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="568" viewBox="0 0 880 568" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="11">
 <style>text{fill:#1f2328}.muted{fill:#656d76}.grid{stroke:#d0d7de}.band{fill:#f6f8fa}@media (prefers-color-scheme: dark){text{fill:#e6edf3}.muted{fill:#9198a1}.grid{stroke:#3d444d}.band{fill:#151b23}}</style>
-<text x="230" y="14" font-weight="600">Busy time only: 8.8 h, with idle stretches cut out</text>
-<line class="grid" x1="230.0" x2="230.0" y1="40" y2="522" stroke-dasharray="2 3"/>
-<text class="muted" x="232.0" y="37">Nov 21 10:18</text>
-<line class="grid" x1="786.4" x2="786.4" y1="40" y2="522" stroke-dasharray="2 3"/>
-<text class="muted" x="788.4" y="37">Nov 27 08:58</text>
-<line class="grid" x1="542.7" x2="542.7" y1="40" y2="522" stroke-dasharray="2 3"/>
-<text class="muted" x="544.7" y="37">16:34</text>
-<line class="grid" x1="647.1" x2="647.1" y1="40" y2="522" stroke-dasharray="2 3"/>
-<text class="muted" x="649.1" y="37">20:35</text>
-<line class="grid" x1="570.4" x2="570.4" y1="40" y2="522" stroke-dasharray="2 3"/>
-<line class="grid" x1="339.5" x2="339.5" y1="40" y2="522" stroke-dasharray="2 3"/>
-<text class="muted" x="341.5" y="37">12:19</text>
+<text x="230" y="14" font-weight="600">Busy time: 8h50m, idle stretches removed</text>
+<line class="grid" x1="230.0" x2="230.0" y1="40" y2="522"/>
+<text class="muted" x="230.0" y="37" text-anchor="middle">0h</text>
+<line class="grid" x1="302.4" x2="302.4" y1="40" y2="522"/>
+<text class="muted" x="302.4" y="37" text-anchor="middle">1h</text>
+<line class="grid" x1="374.7" x2="374.7" y1="40" y2="522"/>
+<text class="muted" x="374.7" y="37" text-anchor="middle">2h</text>
+<line class="grid" x1="447.1" x2="447.1" y1="40" y2="522"/>
+<text class="muted" x="447.1" y="37" text-anchor="middle">3h</text>
+<line class="grid" x1="519.5" x2="519.5" y1="40" y2="522"/>
+<text class="muted" x="519.5" y="37" text-anchor="middle">4h</text>
+<line class="grid" x1="591.9" x2="591.9" y1="40" y2="522"/>
+<text class="muted" x="591.9" y="37" text-anchor="middle">5h</text>
+<line class="grid" x1="664.2" x2="664.2" y1="40" y2="522"/>
+<text class="muted" x="664.2" y="37" text-anchor="middle">6h</text>
+<line class="grid" x1="736.6" x2="736.6" y1="40" y2="522"/>
+<text class="muted" x="736.6" y="37" text-anchor="middle">7h</text>
+<line class="grid" x1="809.0" x2="809.0" y1="40" y2="522"/>
+<text class="muted" x="809.0" y="37" text-anchor="middle">8h</text>
 <text x="4" y="56.5"><tspan class="muted">01</tspan> Video redaction tool</text>
 <rect x="230.0" y="48" width="6.1" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>
 <rect x="236.1" y="48" width="4.4" height="10" rx="1.5" fill="#8b5cf6"><title>01 Video redaction tool</title></rect>

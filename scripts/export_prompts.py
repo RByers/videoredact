@@ -8,7 +8,7 @@ thinking, subagent traffic and automated notifications are left out.
 
 The README also gets an estimated API cost per conversation (subagents included, at list prices), a one-line summary
 and a category from prompts/sessions.json (hand-written, keyed by session id; add entries for new sessions), and a
-timeline (prompts/timeline.svg) of when each conversation was busy. A conversation counts as busy while Claude is
+timeline (prompts/timeline.svg) of when each conversation was busy, on an axis of cumulative busy hours. A conversation counts as busy while Claude is
 generating or waiting on a tool, not while it waits for the user, and stretches when no conversation was busy are cut
 out of the timeline.
 
@@ -119,22 +119,16 @@ def timeline_svg(rows):
            '<style>text{fill:#1f2328}.muted{fill:#656d76}.grid{stroke:#d0d7de}.band{fill:#f6f8fa}'
            '@media (prefers-color-scheme: dark){text{fill:#e6edf3}.muted{fill:#9198a1}.grid{stroke:#3d444d}'
            '.band{fill:#151b23}}</style>',
-           f'<text x="{label_w}" y="14" font-weight="600">Busy time only: {total / 3600:.1f} h, with idle '
-           f'stretches cut out</text>']
-    # Dashed lines where idle stretches of 30+ minutes were cut out, labelled with the clock time work resumed;
-    # the longest breaks get labels first so day changes are never crowded out.
-    breaks = [(float('inf'), active[0][0])] + [
-        (a - active[i - 1][1], a) for i, (a, _) in enumerate(active) if i and a - active[i - 1][1] >= 1800]
-    labelled = []
-    for gap, a in sorted(breaks, reverse=True):
-        px = x(a)
-        out.append(f'<line class="grid" x1="{px:.1f}" x2="{px:.1f}" y1="{top - 6}" y2="{top + row_h * len(rows)}" '
-                   'stroke-dasharray="2 3"/>')
-        if all(abs(px - other) > 62 for other in labelled):
-            fmt = '%b %-d %H:%M' if gap > 6 * 3600 else '%H:%M'
-            out.append(f'<text class="muted" x="{px + 2:.1f}" y="{top - 9}">'
-                       f'{datetime.fromtimestamp(a).astimezone().strftime(fmt)}</text>')
-            labelled.append(px)
+           f'<text x="{label_w}" y="14" font-weight="600">Busy time: {int(total // 3600)}h{int(total % 3600 // 60):02d}m, '
+           f'idle stretches removed</text>']
+    # Axis: cumulative busy time, gridline every hour (every 30 min while the total is short).
+    step = 3600 if total > 3 * 3600 else 1800
+    for k in range(int(total // step) + 1):
+        px = label_w + k * step / total * plot_w
+        mins = k * step // 60
+        label = f'{mins // 60}h' if mins % 60 == 0 else f'{mins // 60}h{mins % 60:02d}'
+        out.append(f'<line class="grid" x1="{px:.1f}" x2="{px:.1f}" y1="{top - 6}" y2="{top + row_h * len(rows)}"/>')
+        out.append(f'<text class="muted" x="{px:.1f}" y="{top - 9}" text-anchor="middle">{label}</text>')
     for i, (num, title, cat, ivs) in enumerate(rows):
         y = top + i * row_h
         if i % 2:
@@ -243,8 +237,8 @@ def main():
              "only the prompts and Claude's replies; tool calls, tool output and thinking are omitted.", '',
              'Regenerate with `python3 scripts/export_prompts.py` (see the script for details).', '',
              '## Timeline', '',
-             'When each conversation was busy (Claude working, not waiting for a prompt). Stretches when no '
-             'conversation was busy are cut out; dashed lines mark breaks of 10 minutes or more.', '',
+             'When each conversation was busy (Claude working, not waiting for a prompt), on an axis of '
+             'cumulative busy hours: stretches when no conversation was busy are cut out.', '',
              '![Timeline of conversations, coloured by category](timeline.svg)', '',
              '## Conversations', '',
              'Tokens and cost include subagents. Cost is an estimate at Anthropic API list prices for the models used '

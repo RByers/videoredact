@@ -6,7 +6,7 @@ Regenerate with `python3 scripts/export_prompts.py` (see the script for details)
 
 ## Timeline
 
-When each conversation was busy (Claude working, not waiting for a prompt). Stretches when no conversation was busy are cut out; dashed lines mark breaks of 10 minutes or more.
+When each conversation was busy (Claude working, not waiting for a prompt), on an axis of cumulative busy hours: stretches when no conversation was busy are cut out.
 
 ![Timeline of conversations, coloured by category](timeline.svg)
 
