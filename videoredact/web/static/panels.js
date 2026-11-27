@@ -2,7 +2,7 @@
 // Edit (inspector + global style/buffer), Output (render / verify / export). Plus the possible-face scan aid.
 import { api, ApiError } from "./api.js";
 import { h, clear, toast, fmtDur, fmtClock, debounce } from "./util.js";
-import { S, on, emit, col, riskOf, visibleObjects, scoreOf, scoreFilterOn, selected, primary, objById, keyAt, PRIO_RANK } from "./state.js";
+import { S, on, emit, col, riskOf, visibleObjects, setFilter, scoreOf, scoreFilterOn, selected, primary, objById, keyAt, PRIO_RANK } from "./state.js";
 import { materialise, spanOf } from "./materialize.js";
 import * as E from "./edits.js";
 import { openTriage } from "./triage.js";
@@ -176,12 +176,13 @@ function objectsPane() {
   const el = h("div", { class: "pane" });
   let sheet = false;
   const collapsed = { low: true };
-  const search = h("input", { type: "search", placeholder: "filter id / label", class: "grow", oninput: debounce(e => { S.filter.text = e.target.value; render(); }, 120) });
-  const clsSel = h("select", { onchange: e => { S.filter.cls = e.target.value; render(); } }, ["all", "face", "head", "plate", "text", "region"].map(c => h("option", { value: c }, c === "all" ? "all classes" : c)));
-  const stSel = h("select", { onchange: e => { S.filter.state = e.target.value; render(); } }, [["all", "on + off"], ["on", "redacted"], ["off", "not redacted"]].map(([v, l]) => h("option", { value: v }, l)));
+  // filter changes go through setFilter so the timeline re-renders with this list (same visibleObjects())
+  const search = h("input", { type: "search", placeholder: "filter id / label", class: "grow", oninput: debounce(e => { setFilter({ text: e.target.value }); }, 120) });
+  const clsSel = h("select", { onchange: e => { setFilter({ cls: e.target.value }); } }, ["all", "face", "head", "plate", "text", "region"].map(c => h("option", { value: c }, c === "all" ? "all classes" : c)));
+  const stSel = h("select", { onchange: e => { setFilter({ state: e.target.value }); } }, [["all", "on + off"], ["on", "redacted"], ["off", "not redacted"]].map(([v, l]) => h("option", { value: v }, l)));
   // detector-score band: e.g. 0 - 0.4 then "All shown: don't redact" to switch off a flood of weak false positives
   const scoreIn = (key, title) => h("input", { type: "number", min: 0, max: 1, step: 0.05, value: S.filter[key], class: "score", title,
-    oninput: debounce(e => { const v = parseFloat(e.target.value); S.filter[key] = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : (key === "smin" ? 0 : 1); emit("view"); }, 150) });
+    oninput: debounce(e => { const v = parseFloat(e.target.value); setFilter({ [key]: Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : (key === "smin" ? 0 : 1) }); }, 150) });
   const scoreBox = h("span", { class: "scoref", title: "Detector score range (best score over the object's detections). Narrowing it hides manual regions." },
     h("span", { class: "dim" }, "score"), scoreIn("smin", "Minimum detector score"), h("span", { class: "dim" }, "\u2013"), scoreIn("smax", "Maximum detector score"));
   const list = h("div", { class: "olist" });

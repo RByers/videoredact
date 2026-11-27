@@ -68,6 +68,9 @@ export function passesScore(o, f) {
   const s = scoreOf(o);
   return s != null && s >= f.smin && s <= f.smax;
 }
+// The one way to change the object filter. The objects list and the timeline both list visibleObjects() and both
+// re-render on "view", so routing every filter change through here keeps the two panes showing the same objects.
+export function setFilter(patch) { Object.assign(S.filter, patch); emit("view"); }
 export function visibleObjects() {
   const f = S.filter, t = f.text.trim().toLowerCase();
   return sortedObjects().filter(o => (f.cls === "all" || o.cls === f.cls) &&
